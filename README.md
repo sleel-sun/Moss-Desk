@@ -27,6 +27,22 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 - 上传文件位于 `server/data/uploads/<租户>/`；加密密钥位于 `server/data/secret.key`（不要提交到公开仓库）。
 - 当前工作目录的 `node_modules` 软链到共享依赖目录；迁移到别处后执行上面的两条 `npm install` 即可。
 
+## 部署与后台常驻
+
+本机已部署为后台常驻服务并配置开机自启（当前用户 crontab `@reboot` + 每 2 分钟健康看门狗；详细说明见 [deploy/README.md](deploy/README.md)）：
+
+```bash
+./deploy/serve.sh status     # 查看进程 / 端口 / 健康检查 / 自启状态
+./deploy/serve.sh restart    # 重启（更新代码后）
+./deploy/serve.sh logs       # 查看 logs/server.log 最近 80 行
+./deploy/serve.sh install    # 自启条目丢失时重新安装并启动（幂等）
+```
+
+- 当前监听 `0.0.0.0:4310`：本机 <http://127.0.0.1:4310>，局域网 <http://192.168.33.222:4310>。
+- 进程、日志与锁分别在 `logs/`：`server.log`、`server.pid`、`cron.log`。
+- 服务异常退出（包括被 `kill -9`）后，看门狗会在 2 分钟内自动拉起。
+- 迁移到有 root 的机器时，等价操作为在项目根目录执行 `node server/index.js`（可交给 systemd 托管）。
+
 ## 页面入口
 
 | 路径 | 页面 | 说明 |

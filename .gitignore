@@ -16,3 +16,6 @@ server/data/*.db-shm
 .DS_Store
 .idea/
 .vscode/
+
+# runtime logs / service state
+logs/

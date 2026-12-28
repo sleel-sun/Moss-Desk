@@ -7,7 +7,12 @@
   "scripts": {
     "build": "vite build",
     "start": "node server/index.js",
-    "dev": "node server/index.js"
+    "dev": "node server/index.js",
+    "service:start": "bash deploy/serve.sh start",
+    "service:stop": "bash deploy/serve.sh stop",
+    "service:restart": "bash deploy/serve.sh restart",
+    "service:status": "bash deploy/serve.sh status",
+    "service:install": "bash deploy/serve.sh install"
   },
   "dependencies": {
     "react": "^19.3.1",
