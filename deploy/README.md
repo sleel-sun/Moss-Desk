@@ -33,7 +33,8 @@ cd "/vol1/@appshare/fn-deepseek-harness/客服"
 ## 当前部署信息
 
 - 项目目录：`/vol1/@appshare/fn-deepseek-harness/客服`
-- 监听：`0.0.0.0:4310`（本机 <http://127.0.0.1:4310>，局域网 <http://192.168.33.222:4310>）
+- 监听：`0.0.0.0:4310`（本机 <http://127.0.0.1:4310>，局域网 <http://192.168.33.222:4310>，外网 <https://moos.rust.eu.org/>）
+- 外网入口：<https://moos.rust.eu.org/> 由部署环境的反向代理 / 隧道转发到本机 4310（该层配置不在本仓库内；`http://` 自动 301 到 `https://`）
 - 演示账号：`lin@wildway.coffee` / `wildway123`
 - 日志：`logs/server.log`（超过 8MB 在下一次启动时轮转为 `server.log.1`）
 - 看门狗输出：`logs/cron.log`
@@ -73,10 +74,11 @@ npm run build            # 改了前端才需要
 - **崩溃自愈实测**：`kill -9` 杀掉服务进程后不做任何操作，cron 看门狗在下一轮（约 1 分钟内）检测到健康检查失败并自动拉起新进程，`logs/server.log` 记录 `watchdog: health check failed` → `started: pid=…`。
 - 看门狗在服务健康时静默退出，不产生日志、不重复拉起进程。
 - 局域网访问：`http://192.168.33.222:4310` 返回 200。
+- 外网访问：<https://moos.rust.eu.org/> 返回 200，`/login`、`/site/wildway`、`/embed.js`、`/api/health` 均返回 200；经外网域名登录后后台生成的嵌入代码为 `https://moos.rust.eu.org/embed.js`。
 - 操作后演示数据未受影响（1 租户 / 1 账号 / 1 默认网站 / 12 会话）。
 
 ## 运维提示
 
-- 服务监听 `0.0.0.0` 且自带演示账号，局域网内可访问；对外网开放前请先在设置页修改密码或限制来源。
+- 服务监听 `0.0.0.0` 且自带演示账号，局域网与公网（<https://moos.rust.eu.org/>）均可访问；公开演示前请先在设置页修改密码或限制来源。
 - 如需临时维护：`./deploy/serve.sh uninstall` 先移除看门狗，避免看门狗把停掉的服务又拉起来；维护完再 `install`。
 - 如果要迁移到有 root 的机器，可改为 systemd unit，运行命令等价于：在项目目录执行 `node server/index.js`。
