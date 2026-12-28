@@ -35,7 +35,7 @@ export function RouterProvider({ children }) {
     return () => window.removeEventListener('popstate', onChange);
   }, []);
 
-  const navigate = useCallback((to, { replace = false } = {}) => {
+  const navigate = useCallback((to, { replace = false, scroll = true } = {}) => {
     const url = toUrl(to);
     if (!url) return;
     if (url.origin !== window.location.origin) {
@@ -51,7 +51,7 @@ export function RouterProvider({ children }) {
     if (replace) window.history.replaceState({}, '', target);
     else window.history.pushState({}, '', target);
     setLoc(parseLocation());
-    if (!url.hash) window.scrollTo({ top: 0 });
+    if (!url.hash && scroll) window.scrollTo({ top: 0 });
   }, []);
 
   const value = useMemo(() => ({ ...loc, navigate }), [loc, navigate]);

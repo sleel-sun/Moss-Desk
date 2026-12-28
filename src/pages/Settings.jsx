@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.js';
 import { toast, confirmDialog } from '../lib/toast.js';
 import { formatNumber } from '../lib/format.js';
+import { useRouter } from '../lib/router.jsx';
 import Icon from '../components/Icon.jsx';
 import { Avatar, Modal, Toggle } from '../components/ui.jsx';
 import '../styles/settings-integrations.css';
@@ -174,9 +175,9 @@ function sortWebsites(list) {
   return [...(Array.isArray(list) ? list : [])].sort((a, b) => Number(!!b?.isDefault) - Number(!!a?.isDefault));
 }
 
-function readInitialSettingsTab() {
+function tabFromSearch(search) {
   try {
-    const wanted = new URLSearchParams(window.location.search).get('tab');
+    const wanted = new URLSearchParams(search || '').get('tab');
     if (wanted && TABS.some((t) => t.key === wanted)) return wanted;
   } catch { /* ignore malformed URLs */ }
   return 'general';
@@ -281,7 +282,16 @@ function SecretState({
 }
 
 export default function Settings({ boot, setBoot, reload }) {
-  const [tab, setTab] = useState(readInitialSettingsTab);
+  const { search, navigate } = useRouter();
+  // 页签以地址栏 ?tab= 为唯一来源：侧栏「网站与嵌入」「设置」、浏览器前进/后退、刷新/分享链接
+  // 都能驱动页签；组件不卸载（同在 /settings）时也会随 search 变化而切换。
+  const tab = useMemo(() => tabFromSearch(search), [search]);
+  const setTab = useCallback((key) => {
+    const valid = key && key !== 'general' && TABS.some((t) => t.key === key);
+    const next = valid ? `/settings?tab=${key}` : '/settings';
+    if (next === `${window.location.pathname}${window.location.search}`) return;
+    navigate(next, { replace: true, scroll: false });
+  }, [navigate]);
   const [saving, setSaving] = useState(null);
   const [busy, setBusy] = useState(null);
 
