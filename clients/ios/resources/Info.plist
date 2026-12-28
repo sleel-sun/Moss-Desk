@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>zh_CN</string>
+	<key>CFBundleDisplayName</key>
+	<string>客服工作台</string>
+	<key>CFBundleExecutable</key>
+	<string>MoosDesk</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.moosdesk.cs</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>MoosDesk</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>iPhoneOS</string>
+	</array>
+	<key>UIRequiredDeviceCapabilities</key>
+	<array>
+		<string>arm64</string>
+	</array>
+	<key>MinimumOSVersion</key>
+	<string>15.0</string>
+	<key>UIDeviceFamily</key>
+	<array>
+		<integer>1</integer>
+		<integer>2</integer>
+	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+
+	<!-- App icon: no asset catalog (actool is unavailable on the Linux build
+	     host), so the PNGs live in the bundle root and are declared through
+	     the classic CFBundleIconFiles mechanism. -->
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>AppIcon60x60</string>
+				<string>AppIcon76x76</string>
+				<string>AppIcon83.5x83.5</string>
+				<string>AppIcon40x40</string>
+				<string>AppIcon29x29</string>
+				<string>AppIcon20x20</string>
+			</array>
+		</dict>
+	</dict>
+	<key>CFBundleIcons~ipad</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>AppIcon76x76</string>
+				<string>AppIcon83.5x83.5</string>
+				<string>AppIcon60x60</string>
+				<string>AppIcon40x40</string>
+				<string>AppIcon29x29</string>
+				<string>AppIcon20x20</string>
+			</array>
+		</dict>
+	</dict>
+	<key>CFBundleIconFiles</key>
+	<array>
+		<string>AppIcon60x60</string>
+		<string>AppIcon76x76</string>
+	</array>
+
+	<!-- Status bar: light (dark-content) icons on the paper chrome; each view
+	     controller decides its own style (WebViewController returns DarkContent). -->
+	<key>UIViewControllerBasedStatusBarAppearance</key>
+	<true/>
+	<key>UIStatusBarStyle</key>
+	<string>UIStatusBarStyleDarkContent</string>
+	<key>UIRequiresFullScreen</key>
+	<false/>
+	<key>UIApplicationSupportsIndirectInputEvents</key>
+	<true/>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+
+	<!-- Expose Documents/Downloads in the Files app so exported CSV / received
+	     attachments stay reachable even if the user dismisses the share sheet. -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<false/>
+
+	<!-- Local-network / self-hosted deployments are plain http://ip:port, so
+	     allow arbitrary loads in the app (the shell only loads the configured
+	     server and user-triggered external links). -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+
+	<!-- Upload / capture permission copy (shown by iOS when prompted). -->
+	<key>NSCameraUsageDescription</key>
+	<string>用于拍摄照片或视频，并作为附件上传到客服工作台。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>用于从相册选择图片或视频，并作为附件上传到客服工作台。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>用于将客服工作台中的图片保存到相册。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>用于在使用相机拍摄视频时录制声音。</string>
+
+	<!-- Schemes the app may probe before handing off to external apps (tel:,
+	     mailto:, chat apps ...). Everything not listed still falls back to
+	     Safari via the http(s) URL when available. -->
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>whatsapp</string>
+		<string>weixin</string>
+		<string>wechat</string>
+		<string>wxwork</string>
+		<string>tg</string>
+		<string>telegram</string>
+		<string>dingtalk</string>
+		<string>feishu</string>
+		<string>lark</string>
+		<string>mqq</string>
+		<string>mqqapi</string>
+		<string>weibo</string>
+		<string>sinaweibo</string>
+		<string>alipay</string>
+		<string>alipays</string>
+		<string>tel</string>
+		<string>telprompt</string>
+		<string>mailto</string>
+		<string>sms</string>
+		<string>facetime</string>
+		<string>instagram</string>
+		<string>twitter</string>
+		<string>facebook</string>
+	</array>
+</dict>
+</plist>

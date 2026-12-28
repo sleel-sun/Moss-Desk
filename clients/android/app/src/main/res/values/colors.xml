@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#F6F4EF</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="surface_soft">#FBF9F4</color>
+    <color name="brand">#2F5D43</color>
+    <color name="brand_dark">#1B4034</color>
+    <color name="brand_soft">#E8F0EA</color>
+    <color name="ink">#1B2A24</color>
+    <color name="muted">#6B7A72</color>
+    <color name="line">#E4E0D6</color>
+    <color name="line_strong">#CFC9BA</color>
+    <color name="danger">#C0483C</color>
+    <color name="coral">#E86745</color>
+    <color name="lime">#DDEB9B</color>
+    <color name="ic_launcher_bg">#2F5D43</color>
+    <color name="ripple_light">#33FFFFFF</color>
+    <color name="ripple_dark">#222F5D43</color>
+</resources>

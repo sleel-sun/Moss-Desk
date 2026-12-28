@@ -1264,6 +1264,9 @@ export default function Settings({ boot, setBoot, reload }) {
           </div>
         </div>
         <div className="page-head__actions">
+          <a className="btn btn--outline" href="/download">
+            <Icon name="download" size={14} /> 下载手机客户端
+          </a>
           <a className="btn btn--outline" href={siteHref} target="_blank" rel="noreferrer">
             <Icon name="external" size={14} /> 打开网站与聊天组件
           </a>

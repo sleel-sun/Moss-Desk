@@ -23,3 +23,7 @@ backups/
 
 # runtime logs / service state
 logs/
+
+# mobile client build intermediates (deliverables live in public/downloads/)
+clients/*/build/
+clients/android/app/build/

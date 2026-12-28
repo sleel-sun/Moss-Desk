@@ -491,6 +491,20 @@ export function LoginPage() {
       ) : (
         <p className="auth-switch">仅限受邀成员登录，没有账号请联系管理员发送邀请链接。</p>
       ))}
+
+      <div className="auth-client">
+        <span className="auth-client__label"><Icon name="download" size={13} />手机客户端</span>
+        <a className="auth-client__link" href="/download#android">
+          <Icon name="android" size={14} />Android APK
+        </a>
+        <span className="auth-client__sep" aria-hidden="true">·</span>
+        <a className="auth-client__link" href="/download#ios">
+          <Icon name="apple" size={13} />iOS IPA
+        </a>
+        <a className="auth-client__more" href="/download">
+          安装说明<Icon name="arrowRight" size={12} />
+        </a>
+      </div>
     </AuthLayout>
   );
 }

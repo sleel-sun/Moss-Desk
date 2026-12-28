@@ -16,6 +16,7 @@ import Site from './pages/Site.jsx';
 import WidgetPreview from './pages/WidgetPreview.jsx';
 import EmbedPage from './pages/Embed.jsx';
 import CheckoutPage from './pages/Checkout.jsx';
+import DownloadPage from './pages/Download.jsx';
 import { LoginPage, RegisterPage, InvitePage } from './pages/Auth.jsx';
 import { OnboardingPage } from './pages/Onboarding.jsx';
 import './styles/app-shell.css';
@@ -262,6 +263,10 @@ function Sidebar({ page, search, unreadCount, user, tenant, tenants, role, siteK
         <Link to="/settings?tab=websites" className={`side-link ${isWebsitesTab ? 'is-active' : ''}`}>
           <Icon name="globe" size={18} strokeWidth={isWebsitesTab ? 2 : 1.6} />
           <span className="side-link__label">网站与嵌入</span>
+        </Link>
+        <Link to="/download" className="side-link">
+          <Icon name="download" size={18} strokeWidth={1.6} />
+          <span className="side-link__label">下载客户端</span>
         </Link>
       </nav>
 
@@ -581,6 +586,7 @@ function Root() {
   if (widgetRedirectMatch) return <WidgetRedirect siteKey={widgetRedirectMatch.key} />;
   if (cleanPath === '/widget') return <><WidgetPreview /><ToastHost /></>;
   if (cleanPath === '/onboarding') return <><OnboardingPage /><ToastHost /></>;
+  if (cleanPath === '/download') return <DownloadPage />;
   return <AdminApp path={cleanPath} />;
 }
 

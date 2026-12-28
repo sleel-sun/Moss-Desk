@@ -1238,6 +1238,7 @@
 .ai-suggest {
   margin-top: 11px;
   padding-top: 9px;
+  min-width: 0;
   border-top: 1px dashed rgba(185, 139, 62, 0.28);
 }
 .ai-suggest__head {
@@ -1261,6 +1262,7 @@
   display: flex;
   align-items: flex-start;
   gap: 6px;
+  min-width: 0;
   width: 100%;
   text-align: left;
   padding: 6px 6px;
@@ -1273,12 +1275,18 @@
   transition: background 0.14s var(--ease);
 }
 .ai-suggest__item:hover { background: rgba(255, 254, 251, 0.9); }
-.ai-suggest__item span {
+.ai-suggest__num {
   flex: none;
   font-family: var(--font-mono);
   font-size: 8.5px;
   color: var(--coral-dark);
   margin-top: 2px;
+}
+.ai-suggest__item > span:not(.ai-suggest__num) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .ai-card__meta {
   margin-top: 8px;

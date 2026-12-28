@@ -4,7 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -1073,6 +1073,70 @@ function route(method, pattern, handler) {
 
 // ---- health & auth --------------------------------------------------------
 route('GET', /^\/api\/health$/, async () => ({ status: 'ok', time: nowIso(), seed: SEED_VERSION }));
+
+// ---- 移动客户端下载（APK / IPA） -------------------------------------------
+const CLIENT_VERSION = (() => {
+  try { return JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8')).version || '1.0.0'; } catch { return '1.0.0'; }
+})();
+const CLIENT_APPS = [
+  {
+    platform: 'android',
+    name: 'Moss Desk 客服 · Android',
+    file: 'moos-desk-android.apk',
+    min: 'Android 7.0 及以上',
+    note: 'APK 安装包 · 可直接安装（首次需允许「安装未知来源应用」）',
+  },
+  {
+    platform: 'ios',
+    name: 'Moss Desk 客服 · iOS',
+    file: 'MoosDesk-iOS-unsigned.ipa',
+    min: 'iOS 15.0 及以上',
+    note: '未签名 IPA · 需通过自签工具（AltStore / Sideloadly / 爱思助手 / TrollStore 等）安装',
+  },
+];
+const CLIENT_CACHE = new Map();
+
+async function describeClientApp(app) {
+  const filePath = path.join(DIST, 'downloads', app.file);
+  let stat;
+  try { stat = await fsp.stat(filePath); } catch { return null; }
+  if (!stat.isFile()) return null;
+  const cacheKey = `${stat.size}:${stat.mtimeMs}`;
+  let meta = CLIENT_CACHE.get(app.file);
+  if (!meta || meta.cacheKey !== cacheKey) {
+    try {
+      const buf = await fsp.readFile(filePath);
+      meta = {
+        cacheKey,
+        size: buf.length,
+        sha256: createHash('sha256').update(buf).digest('hex'),
+        updatedAt: new Date(stat.mtimeMs).toISOString(),
+      };
+      CLIENT_CACHE.set(app.file, meta);
+    } catch { return null; }
+  }
+  return {
+    platform: app.platform,
+    name: app.name,
+    min: app.min,
+    note: app.note,
+    available: true,
+    url: `/downloads/${app.file}`,
+    filename: app.file,
+    size: meta.size,
+    sha256: meta.sha256,
+    updatedAt: meta.updatedAt,
+  };
+}
+
+route('GET', /^\/api\/public\/clients$/, async () => {
+  const apps = [];
+  for (const app of CLIENT_APPS) {
+    const info = await describeClientApp(app);
+    apps.push(info || { platform: app.platform, name: app.name, min: app.min, note: app.note, available: false, url: null, filename: app.file });
+  }
+  return { version: CLIENT_VERSION, apps };
+});
 
 route('GET', /^\/api\/auth\/config$/, async () => ({
   registrationOpen: REGISTRATION_OPEN,
@@ -2400,6 +2464,7 @@ const MIME = {
   '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
   '.mp3': 'audio/mpeg', '.mp4': 'video/mp4', '.txt': 'text/plain; charset=utf-8', '.pdf': 'application/pdf',
   '.zip': 'application/zip', '.csv': 'text/csv; charset=utf-8', '.xml': 'application/xml; charset=utf-8',
+  '.apk': 'application/vnd.android.package-archive', '.ipa': 'application/octet-stream',
 };
 
 async function serveStatic(req, res, pathname) {
@@ -2426,11 +2491,13 @@ async function serveStatic(req, res, pathname) {
     const stat = await fsp.stat(filePath);
     const ext = path.extname(filePath).toLowerCase();
     const isHtml = ext === '.html';
+    const isDownload = rel.startsWith('/downloads/') && ext !== '.html';
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       'Content-Length': data.length,
       'Cache-Control': isHtml ? 'no-cache' : (rel.startsWith('/assets/') ? 'public, max-age=3600' : 'public, max-age=300'),
       'X-Content-Type-Options': 'nosniff',
+      ...(isDownload ? { 'Content-Disposition': `attachment; filename="${path.basename(filePath)}"` } : {}),
     });
     res.end(req.method === 'HEAD' ? undefined : data);
   } catch {

@@ -1,12 +1,12 @@
 # Moss Desk · 客服工作台
 
-一个可运行的类 Crisp 客服系统：**共享收件箱 + 联系人 + 知识库 + 自动化 + 数据洞察 + 多网站访客聊天组件 + 品牌演示商城**，并补齐了**真实登录鉴权、多租户、附件上传、SMTP 外部邮件、Stripe 支付接入与外部大模型调用**。
+一个可运行的类 Crisp 客服系统：**共享收件箱 + 联系人 + 知识库 + 自动化 + 数据洞察 + 多网站访客聊天组件 + 品牌演示商城**，并补齐了**真实登录鉴权、多租户、附件上传、SMTP 外部邮件、Stripe 支付接入与外部大模型调用**，同时提供 **Android APK / iOS IPA 客服客户端**（原生 WebView 壳 + 原生文件上传/下载/服务器地址设置）。
 
 界面语言为简体中文，视觉沿用苔绿 / 奶油纸感 / 珊瑚橙的编辑设计体系；示例内容以虚构咖啡品牌「野径咖啡 Wildway Coffee」呈现，正式工作区可完全替换为自己的品牌与网站。
 
 > 这是一套可本地运行、可注册新租户、可对接到真实外部服务的完整应用，而不是只做界面的静态原型。外部服务需要填入你自己的密钥/服务器信息后才能联调；没有密钥时，AI、邮件与支付会各自走本地规则或沙箱模式，不影响系统其余部分使用。
 
-> **外网入口**：<https://moos.rust.eu.org/>　·　后台 <https://moos.rust.eu.org/login>　·　公开注册已关闭（仅限邀请加入），管理员账号由部署者保管，登录后可在 **设置 → 账号资料与密码** 修改邮箱与密码。
+> **外网入口**：<https://moos.rust.eu.org/>　·　后台 <https://moos.rust.eu.org/login>　·　客户端下载 <https://moos.rust.eu.org/download>　·　公开注册已关闭（仅限邀请加入），管理员账号由部署者保管，登录后可在 **设置 → 账号资料与密码** 修改邮箱与密码。
 
 ![登录页](docs/screenshots/login.png)
 
@@ -62,6 +62,9 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 | `/widget`、`/widget/:key` | 组件预览 | 模拟浏览器内的内联聊天组件、实时预览与访客会话重置 |
 | `/embed/:key` | 嵌入页 | 供 `/embed.js` 以 iframe 方式加载的透明聊天组件页 |
 | `/pay/:orderNo` | 收银台 | 订单确认、Stripe Checkout 跳转或本地沙箱支付、支付结果同步 |
+| `/download` | 客户端下载 | Android APK / iOS IPA 下载页：实时读取安装包信息（版本、大小、SHA-256、更新时间），按设备给出安装指引与常见问题 |
+
+客户端入口还有三处：登录/注册页的「客服移动客户端」条（未登录即可见：Android APK → `/download#android`、iOS IPA → `/download#ios`、安装说明 → `/download`）；登录后工作台侧边栏的「下载客户端」；设置页头部的「下载手机客户端」按钮。
 
 ## 真实能力
 
@@ -117,6 +120,44 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 - 支付成功后会写入订单状态、发送确认邮件（若启用 SMTP）并记录发件；订阅订单记录周期。
 - 验证：本机用沙箱模式完成了「加购/订阅 → 下单 → 沙箱支付 → 支付成功页」的 UI 闭环；Stripe 真实 API 与 webhook 签名流程已按 Stripe 文档实现并通过本地单元验证，但**未使用真实 Stripe 账户在本机联调**，填入真实密钥后需要以公网 webhook 地址再测一次。
 - 环境变量可覆盖：`STRIPE_SECRET_KEY`、`STRIPE_WEBHOOK_SECRET`。
+
+## 移动客户端（Android APK / iOS IPA）
+
+两个客户端都是**原生 WebView / WKWebView 壳**：登录、会话、知识库、快捷回复、实时消息仍由本服务端提供，网页端更新后客户端无需重新发版；壳只补齐手机上网页做不到的部分——可配置服务器地址、拍照/相册/文件选择、附件与 blob 导出下载、系统通知、加载失败重试页。
+
+| 项目 | Android | iOS |
+| --- | --- | --- |
+| 安装包 | `public/downloads/moos-desk-android.apk` · 166,450 B | `public/downloads/MoosDesk-iOS-unsigned.ipa` · 130,611 B |
+| SHA-256 | `6154b6b8baa79b5082417f92b246d0cea7dd6ec4b3617ec73ca841d821c64cdc` | `050913370b3143a1a992feb9fa40c8af166eb2300970b9d42c03453b79b8655c` |
+| 包名 / 版本 | `com.moosdesk.cs` · 1.0.0 (1) | `com.moosdesk.cs` · 1.0.0 (1)，显示名「客服工作台」 |
+| 系统要求 | Android 7.0+（minSdk 24 / targetSdk 35） | iOS 15.0+，arm64，iPhone + iPad |
+| 签名与分发 | debug keystore（`CN=PCR532`，v1 文件 + v2/v3），可直接安装 | ad-hoc 签名的**未签名 IPA**，需 AltStore / Sideloadly / 爱思助手 / TrollStore 等自签后安装 |
+| 源码与构建说明 | [`clients/android/README.md`](clients/android/README.md) | [`clients/ios/README.md`](clients/ios/README.md) |
+
+**客户端能力**
+
+- **服务器地址可配**，默认 `https://moos.rust.eu.org`，支持自托管/内网 `http(s)` 地址：Android 用首次欢迎页、右侧悬浮齿轮、长按页面顶部左侧 0.6s、系统菜单键或错误页按钮；iOS 用首次启动弹出的配置页、顶部右上角齿轮、长按顶部标题或错误页按钮，随时切换。
+- **文件与拍照上传**：网页里的 `input[type=file]` 由原生接管（Android 相机/相册/文件选择，iOS 相机 + `PHPicker` 相册 + 文件），回复时可直接挑图或选附件。
+- **下载与导出**：对话附件、访客上传文件、数据洞察 CSV 与 blob 下载由原生落盘（Android 进系统「下载/MossDesk」，iOS 进「文件」/系统分享）；APK 链接可下载并拉起系统安装器。
+- **通知与错误恢复**：页面内 `Notification` 走原生通知渠道（Android）；加载失败显示原生错误页，可一键重试或改服务器地址。
+- **安全范围**：原生桥只对配置的同源页面开放；不引入网页端以外的账号体系，登录态仍是服务端 Cookie。
+
+**安装说明**
+
+- **Android**：在 `/download` 下载 APK（或直接 `curl -fLO https://moos.rust.eu.org/downloads/moos-desk-android.apk`），系统提示时允许「安装未知来源应用」；首次打开会载入默认站点，点右侧悬浮齿轮（或长按页面顶部左侧）改成自己的地址。
+- **iOS**：在 `/download` 保存 `MoosDesk-iOS-unsigned.ipa`，用自签工具注入个人 Apple ID 后安装；完成后到「设置 → 通用 → VPN 与设备管理」信任对应证书再打开。首次打开会弹出服务器配置页，可直填自己的地址（之后点右上角齿轮或长按顶部标题可改）。
+
+**重新构建**（详见各客户端 README；工具链不随仓库提交）
+
+```bash
+# Android：JDK 17 + Android build-tools 34（aapt2 / d8 / zipalign / apksigner），无需 Android Studio / Gradle
+cd clients/android && ./build.sh
+
+# iOS：Linux 上交叉编译 Objective-C + ld 链接 + ldid ad-hoc 签名的未签名 IPA，无需 Xcode
+cd clients/ios && ./build.sh
+```
+
+构建产物会写回 `public/downloads/`，`npm run build` 时同步到 `dist/downloads/`；下载页与 `/api/public/clients` 读取的是 `dist/downloads/` 的实时 `stat`（版本、大小、SHA-256、修改时间），新增/替换安装包无需改代码。
 
 ## 原有核心功能（保留并增强）
 
@@ -178,11 +219,11 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 ├─ src/
 │  ├─ main.jsx                 样式入口与 React 挂载
 │  ├─ App.jsx                  路由、应用壳、全局状态与 SSE
-│  ├─ pages/                   Inbox / Contacts / KnowledgeBase / Automations / Analytics / Settings
+│  ├─ pages/                   Inbox / Contacts / KnowledgeBase / Automations / Analytics / Settings / Download
 │  │                           + Login / Register / Invite / Site / WidgetPreview / Checkout / Embed
 │  ├─ components/              Icon、UI 基础件、Logo、Avatar、ChatWidget
 │  ├─ lib/                     api、router、format、toast/confirm、deeplink
-│  └─ styles/                  base、layout、inbox、pages-*、site-landing、chat-widget、widget-preview、checkout、auth
+│  └─ styles/                  base、layout、inbox、pages-*、site-landing、chat-widget、widget-preview、checkout、auth、download
 ├─ server/
 │  ├─ index.js                 原生 http API、SSE、静态资源、公开接口、支付/邮件/AI 路由
 │  ├─ db.js                    node:sqlite 建表、迁移、种子写入、租户重置
@@ -197,6 +238,10 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 │  ├─ data/moss.db             SQLite 数据库（WAL）
 │  └─ data/uploads/            上传文件
 ├─ public/                     字体、商城图片、插画 SVG、favicon
+│  └─ downloads/               APK / IPA 安装包（下载页与 /downloads/:file 直接托管）
+├─ clients/
+│  ├─ android/                 Android 原生壳源码（WebView + Java）、build.sh、verify 记录
+│  └─ ios/                     iOS WKWebView 壳源码（Objective-C）、build.sh、verify 记录
 └─ docs/screenshots/           交付截图
 ```
 
@@ -206,7 +251,8 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 - **访客身份**：组件为每个网站保存访客 token（localStorage，按网站 key 区分）；会话按 token + 网站恢复历史；重置会话会清空访客的 token 并重新开始。
 - **多租户**：所有租户级查询都带 `tenant_id` 条件；公开接口通过网站 key 或订单号解析租户，并在响应中只暴露公开字段。
 - **安全**：密码 `scrypt` 加盐哈希；SMTP/Stripe/AI 密钥用 AES-256-GCM 加密后入库（密钥来自 `secret.key` 或 `MOSS_SECRET_KEY`）；登录态 Cookie 为 HttpOnly；上传文件做类型与大小校验；SVG 不允许作为附件（避免主动内容）。
-- **静态资源**：生产模式下 Node 服务直接托管 `dist/` 与 `public/`；开发时先 `npm run build` 再 `npm start`。
+- **静态资源**：生产模式下 Node 服务直接托管 `dist/` 与 `public/`；开发时先 `npm run build` 再 `npm start`。客户端安装包放在 `public/downloads/`（构建后同步到 `dist/downloads/`），由 `/downloads/:file` 以附件下载；`/api/public/clients` 实时读取文件大小/SHA-256/修改时间供下载页展示。
+- **移动客户端**：Android 端为 `WebView` + `@JavascriptInterface` 原生桥（同源校验），iOS 端为 `WKWebView` + `WKScriptMessageHandler`；两端共用同一服务端，默认站点 `https://moos.rust.eu.org`，可在壳内改地址。构建链不依赖 Android Studio/Gradle 与 Xcode，详见 [`clients/android/README.md`](clients/android/README.md) 与 [`clients/ios/README.md`](clients/ios/README.md)。
 - **可访问性**：语义化按钮、`aria-label`/`aria-selected`/`aria-expanded`、焦点样式、`prefers-reduced-motion` 降级、响应式断点（1440 桌面 → 1024 平板 → 390 手机）。
 
 ## 接口速览
@@ -273,6 +319,8 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 | POST | `/api/public/orders/:orderNo/pay-sandbox` | 沙箱支付 |
 | POST | `/api/public/orders/:orderNo/sync` | 同步 Stripe 支付状态 |
 | POST | `/api/webhooks/stripe` | Stripe webhook（验签） |
+| GET | `/api/public/clients` | 移动客户端信息：Android/iOS 安装包是否可用、版本、大小、SHA-256、更新时间 |
+| GET | `/downloads/:file` | 下载 APK / IPA 安装包（`Content-Disposition: attachment`） |
 
 > 旧版 `/api/widget/config`、`/api/widget/session`、`/api/widget/messages` 等接口仍保留以兼容单网站场景；新代码请使用带网站 key 的公开接口。
 
@@ -299,6 +347,9 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 - **支付**：购物袋下单 → 收银台 → 沙箱支付成功 → 订单状态/金额/成功页/确认邮件；Stripe 签名 webhook 与同步接口经过本地测试。
 - **后台回归**：收件箱 AI/快捷回复/内部备注/新建对话/状态更新；联系人搜索、筛选、新建、编辑、发起对话；知识库搜索、分类、草稿、发布；自动化启停与模板新建；数据洞察范围切换/图表/CSV；设置各页签保存与组件联动。
 - **移动端**：390×844 下登录、注册、官网、收件箱、联系人、知识库、自动化、数据洞察、设置各页签、收银台、邀请页均无横向溢出；移动端收件箱线程/返回、设置弹窗正常。
+- **客户端下载页与入口**：`/download` 两张安装卡由 `/api/public/clients` 实时填充（版本 1.0.0、163 KB / 128 KB、SHA-256、2026-12-28）；Playwright 触发两次真实下载，文件名/字节数/SHA-256 与接口一致，`curl -I` 确认 `Content-Disposition: attachment`、`application/vnd.android.package-archive` / `application/octet-stream` 与正确的 `Content-Length`；复制 SHA-256 按钮成功（toast「已复制 SHA-256 校验值」）；顶栏与登录页锚点（`/download#android`、`/download#ios`）滚动后卡片位于 65px 顶栏下方（top≈83）；登录页客户端条、工作台侧栏「下载客户端」、设置页头「下载手机客户端」——在空库临时实例上登录演示账号后逐一点击验证；390×844 无横向溢出；控制台/页面错误为 0。
+- **Android 客户端**：`aapt2 dump badging` 确认包名 `com.moosdesk.cs`、label「Moss Desk 客服」、versionName 1.0.0 / versionCode 1、minSdk 24 / targetSdk 35、launchable `com.moosdesk.cs.MainActivity`；`apksigner verify` 通过（v2/v3）；在 `aosp_atd` x86_64 android-34 模拟器上 `adb install -r` 成功、启动后首次进入欢迎/服务器配置页，右侧齿轮、长按顶部左侧 0.9s、菜单键、返回键与「保存并应用」均按预期工作，`logcat` 无 `FATAL EXCEPTION`（证据为 `clients/android/verify/` 下的 uiautomator 层级与日志；该 ATD 镜像无 SystemUI，截图全黑未保留）。
+- **iOS 客户端**：本机为 Linux、无 Xcode/`simctl`，只做静态校验——`file`/`lipo` 确认可执行为 arm64 iOS Mach-O（minos 15.0）、`plutil`/`zipinfo` 确认 Info.plist 字段与 13 个图标入包、`ldid -e` 返回 0（ad-hoc 签名）；**未在真机/模拟器运行**，安装后交互待在 Mac/真机上回归。
 - **外网入口**：2026-12-28 复验 <https://moos.rust.eu.org/> 可访问——首页、`/login`、`/site/support`、`/embed.js`、`/api/health` 均返回 200，`http://` 自动 301 到 `https://`；经外网域名登录后，后台返回的嵌入代码为 `https://moos.rust.eu.org/embed.js`。
 - **正式环境配置（2026-12-28）**：备份原演示库后创建「客服工作台」（slug `support`）与管理员账号 `admin@example.com`，删除演示租户与其账号、会话、数据；`deploy/serve.sh` 默认关闭公开注册。验证：旧演示账号登录 401、`/api/auth/register` 403、新管理员登录 200、`/api/auth/config` 返回 `registrationOpen:false` 且 `demoAccount:null`；登录/注册页与设置页浏览器走查通过；账号资料与改密在临时库上完成 UI 回归（旧凭据失效、新凭据可登录）。
 - **交付状态**：正式库为 1 个租户（客服工作台 / `support`）、1 个管理员账号、1 个默认网站，业务数据为空；公开注册已关闭，演示账号已失效。原演示数据快照在 `backups/demo-20261228/`（不入库）。
@@ -313,6 +364,10 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 - **附件与文件**：仅图片与 PDF，单文件 8 MB、单条消息 6 个；文件存在本机磁盘，未接对象存储；未做病毒扫描。
 - **生产化欠缺**：没有邮箱验证、找回密码、限流、验证码、审计日志、细粒度权限模型（角色字段用于展示与团队管理，未做按钮级 RBAC）、多实例部署与备份策略；当前定位是完整可用的本地产品与可扩展底座。
 - **数据本地化**：所有数据保存在 `server/data/`，不会自动向外部同步；外部 AI/SMTP/Stripe 调用只发送完成该次请求所需的内容。
+- **客户端无推送**：Android 端没有接入 FCM/厂商推送，iOS 端未签名而无 APNs 权限；`Notification` 只在页面存活时由网页 JS 触发，App 被系统杀死或长时间后台后需打开 App 才会经 SSE 刷新新消息。
+- **iOS 客户端未实机验证**：仅在 Linux 上完成编译/链接/plist/签名静态校验；下载上传、相册调用、分享与内网 HTTP 等运行时行为需在真机或 Mac 模拟器上复验。IPA 为 ad-hoc 未签名包，**不能直接安装，也不面向 App Store 分发**（纯 WebView 壳需满足苹果 4.2 最低功能要求）。
+- **Android 客户端为 debug 签名**：适合内部分发与直接安装，不适合上架；同包名升级需同签名，复合签名/上架需自行换 release keystore 重签。仅在无 SystemUI 的 ATD 模拟器验证过安装/启动/设置页，真机界面与通知/相机权限行为待实机回归；系统 WebView 过旧（< Chrome 90）可能异常。
+- **客户端文件与更新**：blob 下载走内存缓冲（Android 单文件上限 160 MB，iOS 受内存限制，超大导出可能失败）；无内建更新检查，新版本需从 `/download` 重新下载安装；iOS 不支持多标签/深链；客户端默认站点为 `https://moos.rust.eu.org`，自托管需在壳内改地址（或重新构建覆盖默认值）。
 
 ## 截图
 
@@ -325,3 +380,4 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 | ![自动化](docs/screenshots/automations.png) | ![数据洞察](docs/screenshots/analytics.png) |
 | ![商城](docs/screenshots/site.png) | ![组件预览](docs/screenshots/widget.png) |
 | ![收银台](docs/screenshots/checkout.png) | ![移动端收件箱](docs/screenshots/mobile-inbox.png) |
+| ![客户端下载](docs/screenshots/download.png) | ![移动端客户端下载](docs/screenshots/mobile-download.png) |

@@ -9,6 +9,11 @@
   position: relative;
   margin-bottom: 8px;
 }
+/* 侧栏每个子项都是 z-index:1 的层叠上下文；菜单展开时把整个切换器抬到导航之上，
+   否则 .ws-menu 的 z-index 会被困在 .ws-switch 内，被后面的 .side-nav 盖住。 */
+.sidebar > .ws-switch.is-open {
+  z-index: 6;
+}
 .ws-switch .ws-card {
   margin-bottom: 0;
 }
