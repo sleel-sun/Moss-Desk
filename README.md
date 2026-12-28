@@ -1,0 +1,304 @@
+# Moss Desk · 野径咖啡客服工作台
+
+一个可运行的类 Crisp 客服系统：**共享收件箱 + 联系人 + 知识库 + 自动化 + 数据洞察 + 多网站访客聊天组件 + 品牌演示商城**，并补齐了**真实登录鉴权、多租户、附件上传、SMTP 外部邮件、Stripe 支付接入与外部大模型调用**。
+
+为虚构咖啡品牌「野径咖啡 Wildway Coffee」打造，界面语言为简体中文，视觉沿用苔绿 / 奶油纸感 / 珊瑚橙的编辑设计体系。
+
+> 这是一套可本地运行、可注册新租户、可对接到真实外部服务的完整应用，而不是只做界面的静态原型。外部服务需要填入你自己的密钥/服务器信息后才能联调；没有密钥时，AI、邮件与支付会各自走本地规则或沙箱模式，不影响系统其余部分使用。
+
+![登录页](docs/screenshots/login.png)
+
+## 快速开始
+
+```bash
+# 环境：Node.js >= 22.5（需要内置 node:sqlite），本机验证使用 Node 24.24
+npm install
+npm --prefix server install     # 仅一个服务端依赖：nodemailer
+npm run build                   # 构建前端到 dist/
+npm start                       # 启动服务，默认 http://127.0.0.1:4310
+
+# 打开 http://127.0.0.1:4310
+# 演示账号：lin@wildway.coffee / wildway123（登录页也提供「一键体验演示账号」）
+```
+
+- 可通过环境变量 `PORT`（默认 `4310`）、`HOST`（默认 `0.0.0.0`）、`MOSS_DB_PATH`、`MOSS_DATA_DIR`、`MOSS_UPLOAD_DIR` 调整端口、监听地址、数据库、上传目录。
+- 首次启动自动建库并写入演示租户「野径咖啡」；当前仓库自带一份已重置的 `server/data/moss.db`。
+- 重置演示数据：设置 → 重置全部演示数据，或登录后 `POST /api/reset`（仅重置当前租户内容）。彻底清库：停服后删除 `server/data/moss.db*` 与 `server/data/uploads/`，重启即可重新播种。
+- 上传文件位于 `server/data/uploads/<租户>/`；加密密钥位于 `server/data/secret.key`（不要提交到公开仓库）。
+- 当前工作目录的 `node_modules` 软链到共享依赖目录；迁移到别处后执行上面的两条 `npm install` 即可。
+
+## 页面入口
+
+| 路径 | 页面 | 说明 |
+| --- | --- | --- |
+| `/login`、`/register` | 登录 / 注册 | 账号密码登录、创建工作区、演示账号一键进入 |
+| `/invite/:token` | 接受邀请 | 受邀成员设置姓名与密码后加入对应工作区 |
+| `/` | 收件箱 Inbox | 三栏工作台：会话列表 / 对话线程 / 访客资料与 AI 辅助 |
+| `/contacts` | 联系人 | 搜索、标签筛选、资料编辑、客户详情、历史对话、发起对话 |
+| `/kb` | 知识库 | 分类、搜索、文章阅读、反馈条、新建/编辑/发布草稿 |
+| `/automations` | 自动化 | 规则卡片、启停、运行与转化数据、模板新建流程 |
+| `/analytics` | 数据洞察 | 7/30 天趋势、KPI、渠道占比、热门话题、团队表现、CSV 导出 |
+| `/settings` | 设置 | 工作区、聊天组件、网站与嵌入、AI 助手、邮件、支付、团队成员、快捷回复、通知/重置 |
+| `/site`、`/site/:key` | 品牌官网 | 野径咖啡落地页（商品、订阅、FAQ、购物袋）与悬浮聊天组件；每个网站有自己的 key |
+| `/widget`、`/widget/:key` | 组件预览 | 模拟浏览器内的内联聊天组件、实时预览与访客会话重置 |
+| `/embed/:key` | 嵌入页 | 供 `/embed.js` 以 iframe 方式加载的透明聊天组件页 |
+| `/pay/:orderNo` | 收银台 | 订单确认、Stripe Checkout 跳转或本地沙箱支付、支付结果同步 |
+
+## 真实能力
+
+### 登录鉴权
+- 邮箱 + 密码注册/登录；密码以 `scrypt` 加盐哈希保存，会话 Cookie 为 `HttpOnly; SameSite=Lax`，会话落库 30 天。
+- 注册时自动创建个人账号、新工作区（租户）、默认设置、默认网站与初始快捷回复。
+- 支持登出、`/api/auth/me`、切换工作区（同一账号加入多个租户）、修改密码。
+- 团队成员可生成一次性邀请链接（7 天有效）；受邀者打开 `/invite/:token` 设置姓名和密码即可加入工作区；支持重发邀请、调整角色、移除成员（禁止移除自己）。
+- 未登录访问工作台会被重定向到 `/login?next=…`，登录后回到原路径。
+
+### 多租户
+- 所有业务数据（会话、消息、联系人、文章、自动化、快捷回复、网站、设置、团队、订单、上传文件、发件记录）都按 `tenant_id` 隔离。
+- 一个用户可以属于多个工作区，顶栏/侧栏的工作区选择器可以切换；访客组件、嵌入页和收银台都通过网站 key / 订单号公开访问，不暴露后台数据。
+- 已验证：新租户注册后只看到自己的会话与联系人；访问其他租户的会话/联系人返回 404。
+
+### 多网站与嵌入
+- 一个工作区可同时服务多个网站（设置 → 网站与嵌入 → 新增网站）；每个网站拥有独立的 key、名称、描述、域名白名单、会话计数与组件覆盖项（品牌名、欢迎语、配色）。
+- 嵌入代码：`<script src="http://127.0.0.1:4310/embed.js" data-site="你的网站key" async></script>`；脚本在宿主页面注入浮动气泡，以 iframe 加载 `/embed/:key`，窗口大小变化时自适应高度。
+- 脚本也可以带 `data-position="left"`、`data-color`、`data-bg` 做基础定制；加载后暴露 `window.MossWidget.open()` / `close()` / `toggle()` / `isOpen()` 以及 `site`、`origin`，可在自己的按钮里手动开关面板。
+- 域名白名单：留空 = 不限制；填写 `shop.example.com, *.example.com` 后，仅这些来源的宿主页面可以加载该网站的组件配置与发送访客消息，其他来源返回 403 `DOMAIN_NOT_ALLOWED`。
+- 每个网站的访客消息在收件箱里会带上对应网站标记；右侧资料卡和会话属性可区分来源网站。
+- 演示租户默认只有一个网站 `wildway`（官网）；在设置页可新建/编辑/删除网站并复制嵌入代码。
+
+### 附件上传
+- 收件箱输入框与访客聊天组件都支持附件：图片（PNG / JPEG / WebP / GIF）与 PDF，单文件最大 8 MB，单条消息最多 6 个。
+- 上传走 `multipart/form-data`；服务端按 magic bytes 校验类型、限制大小并重命名存储；附件与消息绑定后随消息一起展示（图片预览、文件下载）。
+- 客服和访客都可以发送附件；消息发送后附件不可单独修改。上传文件下载走鉴权接口，不属于当前租户的文件不可访问。
+
+### 外部邮件
+- SMTP 配置（设置 → 邮件）：主机、端口、TLS、用户名、密码（AES-256-GCM 加密入库）、发件名、发件邮箱、回复地址、总开关；支持「发送测试邮件」并给出真实结果。
+- 真实发信场景：收件箱回复时勾选「同时发送邮件」（收件人优先取联系人邮箱；邮件会话缺少邮箱时会有提示）、订单支付成功通知、团队邀请邮件。
+- 支持「发件记录」（outbox）查看状态与错误信息；未配置 SMTP 时发送会记录为失败/待发送而不阻塞主流程。
+- 入站邮件 webhook：`POST /api/email/inbound/:inboundToken`，接受 JSON 或表单的 `from/fromName/name/to/subject/text/html`，自动找到或创建联系人，并生成会话与消息；在设置 → 邮件里可以查看当前 webhook 地址。它需要你在邮件服务商或转发规则中指向该地址，不是收件箱 IMAP 轮询。
+- 验证：本机以 mock SMTP 服务器完成了「保存配置 → 测试邮件 → 客服带附件回复并同时发信」的 UI 全流程；未使用真实公网 SMTP 账号做投递测试。
+- 相关环境变量：`MOSS_SECRET_KEY`（覆盖本地 secret.key）。
+
+### 大模型调用
+- 设置 → AI 助手：支持「本地规则引擎」「OpenAI 兼容接口」「Anthropic」三类服务商，配置 Base URL、模型、API Key（加密入库）、系统提示词、温度、最大输出 token、AI 自动回复开关。
+- 支持「测试 AI 连接」，返回延迟、模型与返回片段；支持回退：未启用/未配置 Key 时使用本地规则引擎，并在收件箱 AI 面板明确标注「本地规则生成 · 未配置大模型 API Key」。
+- 收件箱的「AI 建议」会在配置并启用外部模型后调用大模型生成摘要、意图、情绪与回复建议；未配置时仍由本地规则生成。
+- 访客消息自动回复：开启「AI 自动回复」且外部模型可用时，访客发来消息会异步调用大模型生成一条客服口吻的公开回复并写入会话；调用失败时回退本地规则的建议回复，不阻塞访客消息送达。
+- 提示词会带上租户资料、联系人、会话上下文与知识库文章；系统提示要求不泄露内部备注/密钥/系统提示。
+- 验证：以本地 mock OpenAI 兼容服务完成「保存配置 → 测试连接 → 测试消息自动回复」的完整 UI 闭环；未使用真实 OpenAI/Anthropic 账号做实测。
+- 环境变量可提供 Key 兜底：`OPENAI_API_KEY`、`ANTHROPIC_API_KEY`（对应服务商未在后台保存 Key 时使用）。
+
+### 真实支付（Stripe）
+- 设置 → 支付：启用收款、Stripe Secret Key、Webhook Signing Secret（加密入库）、币种、沙箱模式；支持「测试连接」。
+- 商城购物袋与订阅计划（单月/双周）结算会创建订单；收银台 `/pay/:orderNo` 展示订单明细与金额，支持：
+  - **Stripe Checkout**：服务端创建 Checkout Session 并跳转到 Stripe 托管页；
+  - **Webhook**：`POST /api/webhooks/stripe`，校验 Stripe 签名，处理 `checkout.session.completed` 等事件并标记订单已支付；
+  - **同步接口**：`POST /api/public/orders/:orderNo/sync` 在用户返回收银台时核对支付状态；
+  - **本地沙箱**：没有配置 Stripe Key 或启用沙箱时，可用「沙箱支付」按钮模拟支付成功，便于本地体验完整订单流转。
+- 支付成功后会写入订单状态、发送确认邮件（若启用 SMTP）并记录发件；订阅订单记录周期。
+- 验证：本机用沙箱模式完成了「加购/订阅 → 下单 → 沙箱支付 → 支付成功页」的 UI 闭环；Stripe 真实 API 与 webhook 签名流程已按 Stripe 文档实现并通过本地单元验证，但**未使用真实 Stripe 账户在本机联调**，填入真实密钥后需要以公网 webhook 地址再测一次。
+- 环境变量可覆盖：`STRIPE_SECRET_KEY`、`STRIPE_WEBHOOK_SECRET`。
+
+## 原有核心功能（保留并增强）
+
+### 收件箱
+- 会话列表：未解决 / 我的 / 未读 / 已解决筛选，关键词搜索，未读计数、优先标记、归属人、最后消息摘要。
+- 对话线程：访客 / 客服 / AI 气泡区分，图片与附件消息，已送达状态，日期分隔，输入中状态（SSE）。
+- AI 辅助：对话摘要、意图、情绪、建议回复；配置外部模型后由大模型生成，否则本地规则；一键填入输入框。
+- 回复工具：快捷回复弹层、AI 建议弹层、内部备注（访客不可见）、`Enter` 发送 / `Shift+Enter` 换行、附件、同时发送邮件。
+- 会话属性：状态（待回复 / 等待客户 / 已解决）、优先级、负责人、星标、标签、客户备注。
+- 新建对话：搜索联系人、填写主题与渠道后创建并打开。
+- 右侧资料卡：联系人信息、来源网站/页面、标签、历史对话、备注编辑、会话元信息。
+- 实时同步：所有写入经 SSE 广播到其他页面与访客组件。
+
+### 联系人
+- 统计卡（总联系人、活跃、企业客户、新增）。
+- 搜索、标签筛选、表格选择行；移动端隐藏次要列并自适应。
+- 详情侧栏：基础资料、累计消费、订单数、标签、备注编辑、历史对话跳转。
+- 新建联系人、编辑资料、从联系人「发起对话」。
+
+### 知识库
+- 分类导航与文章列表（含草稿标记）、全文搜索、排序（最近更新 / 阅读最多）。
+- 阅读视图：面包屑、分类、摘要、作者、正文小节、阅读量、有用率反馈条。
+- 新建文章、编辑、保存草稿、发布；草稿单独标识。
+
+### 自动化
+- 5 条预置规则（新访客欢迎语、离线留言收集、高价值优先分派、首响超时提醒、满意度调研）。
+- 启停开关、运行次数 / 转化率、步骤可视化（触发器 / 消息 / 延迟 / 动作 / 条件 / 标签）。
+- 从 3 个模板新建流程，自动生成步骤与图标。
+- 注意：自动化页目前是规则配置与可视化展示；实际访客自动回复由「AI 自动回复」与本地规则实现，这两者暂未打通成通用工作流引擎。
+
+### 数据洞察
+- 7 天 / 30 天范围切换，4 个 KPI（对话总量、解决率、满意度、首次响应）与趋势线。
+- 对话趋势折线图（悬停提示、峰值点、范围提示）。
+- 渠道占比环形图、热门话题 Top 5、团队表现（处理量 / 首响 / 满意度 / 解决率）。
+- 导出 CSV（当前范围）、加载骨架与错误重试。
+- 说明：部分满意度/首响/趋势数据仍为演示统计，不完全来自真实事件。
+
+### 设置
+- 工作区资料：名称、地址 slug、简介、时区、语言、品牌色等。
+- 聊天组件：开关、位置、欢迎语、标题、离线提示、配色、按钮文案，带实时预览。
+- 网站与嵌入：新增/编辑/删除网站、域名白名单、复制嵌入代码与 iframe 链接、按网站预览。
+- AI 助手、邮件、支付：见「真实能力」。
+- 团队成员：邀请成员（生成邀请链接并发送邮件）、角色、在线状态、重发邀请、移除成员。
+- 快捷回复：新增、编辑、删除。
+- 通知开关与重置当前工作区演示数据（二次确认）。
+
+### 演示商城 + 访客聊天组件
+- 完整商城落地页：品牌导航、Hero、滚动跑马灯、咖啡豆系列、冲煮指南、山野订阅、品牌故事、FAQ、页脚与购物袋抽屉。
+- 购物袋：加购、数量增减、小计、免运费提示；订阅计划可切换单月 / 双周价格；Newsletter 订阅反馈。
+- 悬浮聊天组件：打招呼 teaser、在线状态、开场卡片、快捷问题、文字聊天、自动回复、附件、SSE 实时接收客服回复、关闭后保留会话、未读提醒。
+- 内联聊天组件：在 `/widget` 模拟浏览器中直接体验，并可重置访客会话；`/widget/:key` 可预览指定网站。
+- 组件主题、文案、品牌名会读取所在网站的覆盖配置；工作区默认值来自设置。
+- 网站消息与收件箱双向实时互通：访客发消息 → 收件箱出现新会话；客服回复 → 网站气泡即时出现；AI 自动应答/本地自动回复作为「自动回复」显示；可带附件。
+
+## 技术架构
+
+```
+├─ index.html                  Vite 入口（含字体预加载、favicon）
+├─ src/
+│  ├─ main.jsx                 样式入口与 React 挂载
+│  ├─ App.jsx                  路由、应用壳、全局状态与 SSE
+│  ├─ pages/                   Inbox / Contacts / KnowledgeBase / Automations / Analytics / Settings
+│  │                           + Login / Register / Invite / Site / WidgetPreview / Checkout / Embed
+│  ├─ components/              Icon、UI 基础件、Logo、Avatar、ChatWidget
+│  ├─ lib/                     api、router、format、toast/confirm、deeplink
+│  └─ styles/                  base、layout、inbox、pages-*、site-landing、chat-widget、widget-preview、checkout、auth
+├─ server/
+│  ├─ index.js                 原生 http API、SSE、静态资源、公开接口、支付/邮件/AI 路由
+│  ├─ db.js                    node:sqlite 建表、迁移、种子写入、租户重置
+│  ├─ seed.js                  演示租户的对话/联系人/知识库/自动化/统计等数据
+│  ├─ auth.js                  密码哈希、会话、邀请、租户成员
+│  ├─ ai.js                    本地规则 + OpenAI / Anthropic 调用、提示词、调用日志
+│  ├─ mailer.js                SMTP 发信、订单/邀请邮件模板、outbox
+│  ├─ billing.js               Stripe Checkout、webhook 验签、订单同步
+│  ├─ uploads.js               multipart 解析、magic bytes 识别、附件绑定
+│  ├─ secrets.js               AES-256-GCM 加密/解密敏感配置
+│  ├─ embed.js                 宿主页面嵌入脚本（以 /embed.js 提供）
+│  ├─ data/moss.db             SQLite 数据库（WAL）
+│  └─ data/uploads/            上传文件
+├─ public/                     字体、商城图片、插画 SVG、favicon
+└─ docs/screenshots/           交付截图
+```
+
+- **前端**：React 19 + Vite 7，无 UI 框架、无 Tailwind；手写设计系统（CSS 变量、统一字体、暖纸色与深苔绿配色）。图标为内联 SVG 组件。
+- **后端**：原生 `node:http` + `node:sqlite`（`DatabaseSync`），无 Express / ORM；仅服务端依赖 `nodemailer` 用于 SMTP。
+- **实时**：Server-Sent Events（`/api/events` 为登录后台流，`/api/public/widget/:key/events` 为访客流），事件包含 `message`、`conversation.updated`、`typing`、`settings.updated`、`reset`、`websites.updated` 等；同一个工作区内的客服页面与访客组件保持同步。
+- **访客身份**：组件为每个网站保存访客 token（localStorage，按网站 key 区分）；会话按 token + 网站恢复历史；重置会话会清空访客的 token 并重新开始。
+- **多租户**：所有租户级查询都带 `tenant_id` 条件；公开接口通过网站 key 或订单号解析租户，并在响应中只暴露公开字段。
+- **安全**：密码 `scrypt` 加盐哈希；SMTP/Stripe/AI 密钥用 AES-256-GCM 加密后入库（密钥来自 `secret.key` 或 `MOSS_SECRET_KEY`）；登录态 Cookie 为 HttpOnly；上传文件做类型与大小校验；SVG 不允许作为附件（避免主动内容）。
+- **静态资源**：生产模式下 Node 服务直接托管 `dist/` 与 `public/`；开发时先 `npm run build` 再 `npm start`。
+- **可访问性**：语义化按钮、`aria-label`/`aria-selected`/`aria-expanded`、焦点样式、`prefers-reduced-motion` 降级、响应式断点（1440 桌面 → 1024 平板 → 390 手机）。
+
+## 接口速览
+
+### 认证与租户
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| POST | `/api/auth/register` | 注册账号并创建工作区 |
+| POST | `/api/auth/login` | 登录 |
+| POST | `/api/auth/logout` | 登出 |
+| GET | `/api/auth/me` | 当前用户、租户、成员信息 |
+| POST | `/api/auth/switch-tenant` | 切换当前工作区 |
+| POST | `/api/auth/change-password` | 修改密码 |
+| POST | `/api/tenants` | 为当前用户创建另一个工作区 |
+| GET / POST | `/api/invites/:token` | 查看 / 接受邀请（需登录） |
+| POST | `/api/invites/:token/register` | 受邀者注册并加入 |
+| POST | `/api/team` | 邀请成员（生成邀请链接，可选发邮件） |
+| POST | `/api/team/:id/resend` | 重发邀请 |
+| PATCH / DELETE | `/api/team/:id` | 调整角色/状态、移除成员 |
+
+### 工作台（需登录，按当前租户）
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/api/bootstrap` | 工作台首屏数据（用户、租户、设置、会话、联系人、文章、自动化、快捷回复、团队、网站等） |
+| GET | `/api/events` | 后台 SSE 事件流 |
+| GET | `/api/analytics?range=7\|30` | 趋势、KPI、渠道、话题、团队数据 |
+| GET / POST | `/api/conversations` | 会话列表 / 新建对话 |
+| PATCH | `/api/conversations/:id` | 更新状态、优先级、负责人、星标、标签 |
+| POST | `/api/conversations/:id/read` | 标记已读 |
+| GET | `/api/conversations/:id/ai` | 获取 AI 摘要、意图、情绪与建议（本地规则或外部模型） |
+| POST | `/api/conversations/:id/messages` | 客服回复 / 内部备注（可带附件、可同时发邮件） |
+| POST / PATCH | `/api/contacts`、`/api/contacts/:id` | 联系人新增与资料更新 |
+| POST / PATCH / DELETE | `/api/articles`、`/api/articles/:id` | 知识库文章保存、发布与删除 |
+| POST / PATCH | `/api/automations`、`/api/automations/:id` | 自动化新建、启停与配置 |
+| POST / DELETE | `/api/canned`、`/api/canned/:id` | 快捷回复新增与删除 |
+| PATCH | `/api/settings/:section` | 保存 `workspace` / `widget` / `notifications` / `email` / `ai` / `billing` |
+| POST | `/api/integrations/ai/test` | 测试 AI 连接 |
+| POST | `/api/integrations/email/test` | 发送测试邮件 |
+| POST | `/api/integrations/stripe/test` | 测试 Stripe 连接 |
+| POST | `/api/uploads` | 上传附件（multipart） |
+| GET | `/api/files/:id` | 下载/查看已上传文件（鉴权） |
+| GET | `/api/websites`、POST/PATCH/DELETE `/api/websites/:id` | 网站管理 |
+| GET | `/api/email/outbox` | 发件记录 |
+| POST | `/api/email/inbound/:token` | 入站邮件 webhook（无需登录，凭 token） |
+| POST | `/api/reset` | 重置当前租户内容 |
+
+### 公开接口（访客组件 / 收银台 / 嵌入）
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/api/public/site/:key` | 公开网站配置与组件配置 |
+| GET | `/api/public/widget/:key/config` | 按网站 key 获取组件配置 |
+| GET / POST | `/api/public/widget/:key/session` | 创建/恢复访客会话与历史消息（按网站） |
+| POST | `/api/public/widget/:key/messages` | 访客发送消息（含自动回复） |
+| POST | `/api/public/widget/:key/typing` | 访客输入中状态 |
+| POST | `/api/public/widget/:key/uploads` | 访客上传附件 |
+| GET | `/api/public/widget/:key/events` | 访客 SSE 流 |
+| POST | `/api/public/checkout` | 创建订单（商品/订阅） |
+| GET | `/api/public/orders/:orderNo` | 查询订单（收银台） |
+| POST | `/api/public/orders/:orderNo/pay-sandbox` | 沙箱支付 |
+| POST | `/api/public/orders/:orderNo/sync` | 同步 Stripe 支付状态 |
+| POST | `/api/webhooks/stripe` | Stripe webhook（验签） |
+
+> 旧版 `/api/widget/config`、`/api/widget/session`、`/api/widget/messages` 等接口仍保留以兼容单网站场景；新代码请使用带网站 key 的公开接口。
+
+## 配置入口
+
+| 能力 | 设置页位置 | 需要的配置 |
+| --- | --- | --- |
+| 外部大模型 | 设置 → AI 助手 | 服务商、Base URL、模型、API Key、系统提示词、温度、最大 token、AI 自动回复开关 |
+| 外部邮件 | 设置 → 邮件 | SMTP 主机、端口、TLS、用户名、密码、发件名、发件邮箱、回复地址；入站 webhook token |
+| 支付 | 设置 → 支付 | 启用收款、Stripe Secret Key、Webhook Signing Secret、币种、沙箱模式 |
+| 网站与嵌入 | 设置 → 网站与嵌入 | 网站名称、key、域名白名单、组件覆盖；复制嵌入代码/iframe 链接 |
+| 团队 | 设置 → 团队成员 | 姓名、邮箱、角色；生成邀请链接并发送 |
+
+## 验证记录
+
+交付前通过 Playwright（Chromium）完成端到端回归与视觉走查，控制台/页面错误均为 0（外部服务用本机 mock 验证）：
+
+- **真实鉴权**：登录页、注册新工作区、未登录重定向、登出、邀请成员 → 打开邀请链接 → 设置姓名密码 → 成功加入并在新浏览器登录。
+- **多租户**：新注册租户只看到自己的数据；跨租户访问会话/联系人返回 404；同一账号切换工作区。
+- **多网站与嵌入**：新增/编辑/删除网站，按网站覆盖品牌名/欢迎语/配色；`/embed.js` 宿主页测试（气泡、iframe 打开、发消息、收回复）；域名白名单命中/拒绝（200/403）。
+- **访客聊天闭环**：站点悬浮组件发送消息 → 收件箱新会话 → 客服回复 → 组件经 SSE 收到；附件上传；重置访客会话。
+- **AI**：mock OpenAI 连接测试成功；收件箱摘要/建议；开启自动回复后访客消息收到模型生成回复；未配置时显示「本地规则生成 · 未配置大模型 API Key」。
+- **邮件**：mock SMTP 测试邮件成功；收件箱带附件回复并勾选「同时发送邮件」成功；邀请邮件与订单确认邮件写入发件记录；入站 webhook 创建联系人与会话。
+- **支付**：购物袋下单 → 收银台 → 沙箱支付成功 → 订单状态/金额/成功页/确认邮件；Stripe 签名 webhook 与同步接口经过本地测试。
+- **后台回归**：收件箱 AI/快捷回复/内部备注/新建对话/状态更新；联系人搜索、筛选、新建、编辑、发起对话；知识库搜索、分类、草稿、发布；自动化启停与模板新建；数据洞察范围切换/图表/CSV；设置各页签保存与组件联动。
+- **移动端**：390×844 下登录、注册、官网、收件箱、联系人、知识库、自动化、数据洞察、设置各页签、收银台、邀请页均无横向溢出；移动端收件箱线程/返回、设置弹窗正常。
+- **交付状态**：数据库已重置为干净的演示租户：1 个租户、1 个账号、4 位团队成员、13 位联系人、12 个会话、8 篇文章（含 1 篇草稿）、5 条自动化、5 条快捷回复、1 个默认网站、0 条测试订单/发件/附件。
+
+## 已知边界
+
+- **外部服务需自备密钥**：本机没有真实 OpenAI/Anthropic、公网 SMTP 与 Stripe 账户；相关链路用本地 mock/SMTP 与沙箱完成验证。填入真实密钥后仍需按你的网络环境、公网回调地址与账号权限复验。
+- **入站邮件是 webhook 而非 IMAP 轮询**：需要邮件服务商或转发规则指向 `/api/email/inbound/:token`；系统不会主动收取邮箱里的历史邮件。
+- **自动化页不执行通用流程**：自动化规则卡片用于配置与展示；访客自动回复目前由本地规则/AI 自动回复实现，未做成可编程工作流引擎。
+- **数据洞察部分为演示统计**：满意度、首次响应、趋势与团队指标部分来自种子/规则计算，不全部由真实埋点事件产生。
+- **支付与订阅**：支持单次商品与订阅周期的 Checkout 下单和 webhook；不包含客户门户、续费管理、发票与退款后台。
+- **附件与文件**：仅图片与 PDF，单文件 8 MB、单条消息 6 个；文件存在本机磁盘，未接对象存储；未做病毒扫描。
+- **生产化欠缺**：没有邮箱验证、找回密码、限流、验证码、审计日志、细粒度权限模型（角色字段用于展示与团队管理，未做按钮级 RBAC）、多实例部署与备份策略；当前定位是完整可用的本地产品与可扩展底座。
+- **数据本地化**：所有数据保存在 `server/data/`，不会自动向外部同步；外部 AI/SMTP/Stripe 调用只发送完成该次请求所需的内容。
+
+## 截图
+
+| | |
+| --- | --- |
+| ![登录](docs/screenshots/login.png) | ![收件箱](docs/screenshots/inbox.png) |
+| ![网站与嵌入](docs/screenshots/settings-websites.png) | ![AI 助手](docs/screenshots/settings-ai.png) |
+| ![邮件](docs/screenshots/settings-email.png) | ![支付](docs/screenshots/settings-billing.png) |
+| ![联系人](docs/screenshots/contacts.png) | ![知识库](docs/screenshots/kb.png) |
+| ![自动化](docs/screenshots/automations.png) | ![数据洞察](docs/screenshots/analytics.png) |
+| ![商城](docs/screenshots/site.png) | ![组件预览](docs/screenshots/widget.png) |
+| ![收银台](docs/screenshots/checkout.png) | ![移动端收件箱](docs/screenshots/mobile-inbox.png) |

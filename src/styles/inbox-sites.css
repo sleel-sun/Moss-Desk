@@ -1,0 +1,136 @@
+/* ==========================================================================
+   Moss Desk · 收件箱来源网站（多网站部署）
+   网站筛选下拉 + 对话列表项 / thread 头部的来源网站徽章。
+   配色沿用暖白 / 森林绿 / 珊瑚，不修改 inbox.css 既有规则。
+   ========================================================================== */
+
+/* ---------- 网站筛选 ---------- */
+.inbox__site-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 9px;
+  min-width: 0;
+}
+
+.inbox__site-filter-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--ink-3);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.16s var(--ease);
+}
+.inbox__site-filter-label .icon { color: var(--forest-3); opacity: 0.8; }
+.inbox__site-filter-row:focus-within .inbox__site-filter-label { color: var(--forest-2); }
+.inbox__site-filter-row:focus-within .inbox__site-filter-label .icon { opacity: 1; }
+
+.select.inbox__site-filter {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  height: 32px;
+  padding-left: 10px;
+  padding-right: 28px;
+  font-size: 11.5px;
+  font-weight: 500;
+  border-radius: 9px;
+  color: var(--ink-2);
+  text-overflow: ellipsis;
+  background-color: rgba(255, 254, 251, 0.82);
+  border-color: rgba(221, 214, 200, 0.8);
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236e7a73' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+.select.inbox__site-filter:hover {
+  border-color: #c9c1af;
+  background-color: rgba(255, 254, 251, 0.98);
+}
+.select.inbox__site-filter:focus {
+  border-color: var(--forest-3);
+  background-color: #fff;
+  box-shadow: 0 0 0 3px rgba(47, 99, 81, 0.12);
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%232f6351' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+
+/* ---------- 来源网站徽章（列表项 meta 行 / thread 头部） ---------- */
+.conv-item__site,
+.thread__site {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 132px;
+  height: 20px;
+  padding: 0 7px 0 6px;
+  border-radius: 999px;
+  background: var(--forest-soft);
+  border: 1px solid rgba(47, 99, 81, 0.14);
+  color: var(--forest-3);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.conv-item__site .icon,
+.thread__site .icon {
+  flex: none;
+  opacity: 0.78;
+}
+.conv-item__site-name,
+.thread__site-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thread__site {
+  flex: 0 0 auto;
+  height: 19px;
+  max-width: 168px;
+  font-size: 10px;
+}
+.thread__site .icon { opacity: 0.72; }
+
+/* 主题过长时由主题文本先省略，来源网站徽章保持可见 */
+.thread__subject > .thread__subject-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thread__subject > .thread__dot { flex: none; }
+
+/* 未读对话里让徽章稍微提亮，但不抢未读圆点 */
+.conv-item.is-unread .conv-item__site {
+  background: rgba(47, 99, 81, 0.13);
+}
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 1040px) {
+  .conv-item__site { max-width: 108px; }
+  .thread__site { max-width: 136px; }
+}
+@media (max-width: 900px) {
+  .inbox__site-filter-row { margin-top: 8px; }
+  .conv-item__site { max-width: 124px; }
+  .thread__site { max-width: 148px; }
+}
+@media (max-width: 560px) {
+  .inbox__site-filter-label { font-size: 10px; }
+  .conv-item__site,
+  .thread__site { max-width: 104px; padding: 0 6px 0 5px; }
+  .thread__subject { gap: 4px; }
+}

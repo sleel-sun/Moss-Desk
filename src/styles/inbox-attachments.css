@@ -1,0 +1,489 @@
+/* ==========================================================================
+   Inbox attachments · 收件箱附件（上传 chips / 气泡附件 / 邮件选项 / AI 状态）
+   Loaded from src/pages/Inbox.jsx. Scoped under .inbox / .composer / .msg / .ai-card
+   so it can safely layer on top of inbox.css without touching existing rules.
+   ========================================================================== */
+
+/* ---------- composer: attachment button + hidden file input ---------- */
+.composer__file-input {
+  display: none;
+}
+.composer__tools .composer__attach {
+  gap: 5px;
+}
+.composer__tools .composer__attach .icon {
+  color: var(--ink-3);
+  transition: color 0.16s var(--ease), transform 0.16s var(--ease);
+}
+.composer__tools .composer__attach:hover:not(:disabled) .icon {
+  color: var(--forest-2);
+}
+.composer__tools .composer__attach:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.composer__tools .composer__attach:disabled:hover {
+  background: transparent;
+  color: var(--ink-2);
+}
+.composer__tools .composer__attach.is-uploading {
+  color: var(--forest-2);
+  background: var(--forest-soft);
+}
+.composer__tools .composer__attach.is-uploading .icon {
+  color: var(--forest-2);
+  animation: attSpin 0.9s linear infinite;
+}
+@keyframes attSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* ---------- composer: pending attachments strip ---------- */
+.composer__attachments {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px 2px;
+}
+.composer__att-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 240px;
+  padding: 4px 5px 4px 5px;
+  border-radius: 10px;
+  background: rgba(27, 42, 36, 0.045);
+  border: 1px solid var(--line-soft);
+  animation: attChipIn 0.18s var(--ease) both;
+}
+@keyframes attChipIn {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.composer__att-chip--uploading {
+  border-style: dashed;
+  background: rgba(27, 42, 36, 0.03);
+}
+.composer__att-thumb {
+  display: block;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  object-fit: cover;
+  background: rgba(27, 42, 36, 0.06);
+}
+.composer__att-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: var(--coral-soft);
+  color: var(--coral-dark);
+}
+.composer__att-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.composer__att-name {
+  max-width: 142px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer__att-size {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  color: var(--ink-4);
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+}
+.composer__att-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  color: var(--ink-3);
+  transition: background 0.14s var(--ease), color 0.14s var(--ease);
+}
+.composer__att-remove:hover:not(:disabled) {
+  background: rgba(27, 42, 36, 0.08);
+  color: var(--coral-dark);
+}
+.composer__att-remove:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.composer__att-spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 8px;
+  border-radius: 50%;
+  border: 2px solid rgba(47, 99, 81, 0.2);
+  border-top-color: var(--forest-2);
+  animation: attSpin 0.7s linear infinite;
+}
+
+/* ---------- composer foot: email option ---------- */
+.composer__foot-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+.composer__email {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--ink-3);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.14s var(--ease);
+}
+.composer__email:hover {
+  color: var(--ink-2);
+}
+.composer__email input[type='checkbox'] {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--forest-2);
+  cursor: pointer;
+}
+.composer__email.is-disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.composer__email.is-disabled input[type='checkbox'] {
+  cursor: default;
+}
+.composer__email-to {
+  max-width: 150px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--ink-4);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer__email-to::before {
+  content: '→ ';
+  font-family: var(--font-sans);
+}
+.composer__email-hint {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--coral-soft);
+  color: var(--coral-dark);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* ---------- message bubble attachments ---------- */
+.msg__attachments {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.msg__attachments.has-text {
+  margin-top: 7px;
+}
+.msg__bubble > .msg__attachments:first-child,
+.msg__note > .msg__attachments:first-child {
+  margin-top: 0;
+}
+.msg .msg__bubble.msg__bubble--media {
+  padding: 8px;
+}
+
+/* image grid */
+.msg__att-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  gap: 5px;
+  width: 280px;
+  max-width: 100%;
+}
+.msg__att-grid--single {
+  display: block;
+  width: auto;
+}
+.msg__att-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(27, 42, 36, 0.06);
+  cursor: zoom-in;
+}
+.msg__att-grid--single .msg__att-thumb {
+  width: auto;
+  max-width: 260px;
+  aspect-ratio: auto;
+  background: transparent;
+  border-radius: 10px;
+}
+.msg__att-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.22s var(--ease);
+}
+.msg__att-grid--single .msg__att-thumb img {
+  width: auto;
+  height: auto;
+  max-width: 260px;
+  max-height: 260px;
+  border-radius: 10px;
+  object-fit: contain;
+}
+.msg__att-thumb:hover img {
+  transform: scale(1.03);
+}
+.msg__att-image-link {
+  display: inline-block;
+  line-height: 0;
+  border-radius: 10px;
+}
+.msg__att-image-link .msg__image {
+  display: block;
+}
+
+/* file chips */
+.msg__att-files {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 260px;
+  max-width: 100%;
+}
+.msg__att-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: 11px;
+  background: rgba(27, 42, 36, 0.045);
+  border: 1px solid rgba(27, 42, 36, 0.07);
+  color: var(--ink);
+  text-decoration: none;
+  transition: background 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+.msg__att-file:hover {
+  background: rgba(27, 42, 36, 0.08);
+  border-color: rgba(27, 42, 36, 0.12);
+}
+.msg__att-file-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--coral-soft);
+  color: var(--coral-dark);
+}
+.msg__att-file-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.msg__att-file-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.msg__att-file-size {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  line-height: 1.4;
+  color: var(--ink-4);
+  letter-spacing: 0.01em;
+}
+.msg__att-file-dl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  opacity: 0.55;
+  transition: opacity 0.15s var(--ease), transform 0.15s var(--ease);
+}
+.msg__att-file:hover .msg__att-file-dl {
+  opacity: 1;
+  transform: translateY(1px);
+}
+
+/* visitor bubble: neutralize global bubble link styling for attachment anchors */
+.msg--visitor .msg__bubble a.msg__att-thumb,
+.msg--visitor .msg__bubble a.msg__att-file,
+.msg--visitor .msg__bubble a.msg__att-image-link {
+  text-decoration: none;
+}
+.msg--visitor .msg__bubble a.msg__att-file {
+  color: var(--ink);
+}
+
+/* agent / AI bubble (dark forest background) */
+.msg--agent .msg__bubble .msg__att-file,
+.msg--ai .msg__bubble .msg__att-file {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.15);
+  color: #f8f5ea;
+}
+.msg--agent .msg__bubble .msg__att-file:hover,
+.msg--ai .msg__bubble .msg__att-file:hover {
+  background: rgba(255, 255, 255, 0.17);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+.msg--agent .msg__bubble .msg__att-file-icon,
+.msg--ai .msg__bubble .msg__att-file-icon {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--lime);
+}
+.msg--agent .msg__bubble .msg__att-file-size,
+.msg--ai .msg__bubble .msg__att-file-size {
+  color: rgba(248, 245, 234, 0.58);
+}
+.msg--agent .msg__bubble .msg__att-thumb,
+.msg--ai .msg__bubble .msg__att-thumb {
+  background: rgba(255, 255, 255, 0.08);
+}
+.msg--agent .msg__bubble .msg__att-grid--single .msg__att-thumb,
+.msg--ai .msg__bubble .msg__att-grid--single .msg__att-thumb {
+  background: transparent;
+}
+
+/* internal note bubble (warm paper) */
+.msg__note .msg__att-file {
+  background: rgba(255, 255, 255, 0.55);
+  border-color: rgba(185, 139, 62, 0.26);
+  color: #4d4130;
+}
+.msg__note .msg__att-file:hover {
+  background: rgba(255, 255, 255, 0.85);
+}
+.msg__note .msg__att-file-icon {
+  background: rgba(185, 139, 62, 0.16);
+  color: #8a6624;
+}
+.msg__note .msg__att-file-size {
+  color: #9c8352;
+}
+.msg__note .msg__att-files,
+.msg__note .msg__att-grid {
+  margin-top: 4px;
+}
+.msg__note .msg__attachments.has-text {
+  margin-top: 6px;
+}
+
+/* focus visibility for attachment links */
+.msg__att-thumb:focus-visible,
+.msg__att-file:focus-visible,
+.msg__att-image-link:focus-visible {
+  outline: 2px solid var(--forest-2);
+  outline-offset: 2px;
+}
+
+/* ---------- AI card: error / empty / fallback states ---------- */
+.ai-card__error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 0;
+}
+.ai-card__error p {
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--ink-3);
+  word-break: break-word;
+}
+.ai-card__error .btn {
+  height: 28px;
+  padding: 0 10px;
+  gap: 5px;
+  font-size: 11px;
+  border-radius: 8px;
+}
+.ai-card__empty {
+  padding: 6px 4px 2px;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--ink-4);
+}
+.ai-card__fallback {
+  margin-top: 6px;
+  font-size: 9px;
+  line-height: 1.5;
+  color: #9c8352;
+  word-break: break-word;
+}
+
+/* ---------- responsive ---------- */
+@media (max-width: 900px) {
+  .composer__email-to {
+    max-width: 110px;
+  }
+}
+@media (max-width: 560px) {
+  .composer__attachments {
+    padding: 6px 8px 2px;
+  }
+  .composer__att-name {
+    max-width: 108px;
+  }
+  .composer__foot-left {
+    gap: 6px;
+  }
+  .composer__email-to {
+    display: none;
+  }
+  .msg__att-grid,
+  .msg__att-files {
+    width: min(232px, 64vw);
+  }
+  .msg__att-grid--single {
+    width: auto;
+  }
+  .msg__att-grid--single .msg__att-thumb,
+  .msg__att-grid--single .msg__att-thumb img {
+    max-width: min(232px, 64vw);
+    max-height: 232px;
+  }
+}

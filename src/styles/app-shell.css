@@ -1,0 +1,320 @@
+/* ==========================================================================
+   Moss Desk · app shell 扩展（工作区切换菜单 / 退出登录）
+   配合 src/styles/layout.css 的 .sidebar、.ws-card、.sidebar__profile 使用；
+   仅在 src/App.jsx 中 import。
+   ========================================================================== */
+
+/* ---------- 工作区切换入口 ---------- */
+.ws-switch {
+  position: relative;
+  margin-bottom: 8px;
+}
+.ws-switch .ws-card {
+  margin-bottom: 0;
+}
+
+.ws-card--btn {
+  width: 100%;
+  appearance: none;
+  -webkit-appearance: none;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.18s var(--ease), border-color 0.18s var(--ease);
+}
+.ws-card--btn:hover,
+.ws-card--btn.is-open {
+  background: rgba(255, 255, 255, 0.105);
+  border-color: rgba(255, 255, 255, 0.19);
+}
+.ws-card--btn:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
+}
+.ws-card__mark {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-card__caret {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 8px;
+  color: rgba(247, 243, 231, 0.42);
+  transition: transform 0.2s var(--ease), color 0.2s var(--ease), background 0.2s var(--ease);
+}
+.ws-card--btn:hover .ws-card__caret,
+.ws-card--btn.is-open .ws-card__caret {
+  color: #fbf7ea;
+  background: rgba(255, 255, 255, 0.08);
+}
+.ws-card--btn.is-open .ws-card__caret {
+  transform: rotate(180deg);
+}
+
+/* 折叠侧栏（≤1180px）里的紧凑入口 */
+.side-wsbtn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 46px;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.18s var(--ease);
+}
+.side-wsbtn:hover,
+.ws-switch.is-open .side-wsbtn {
+  background: rgba(255, 255, 255, 0.08);
+}
+.side-wsbtn:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: -2px;
+}
+.side-wsbtn__mark {
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 11px 11px 11px 4px;
+  background: linear-gradient(140deg, #ef7d58, #dd603e);
+  color: #fff8ec;
+  font-family: var(--font-serif);
+  font-size: 19px;
+  line-height: 1;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 6px 14px rgba(0, 0, 0, 0.24);
+}
+
+/* ---------- 工作区切换弹出菜单（fixed 定位，避免被 sidebar overflow 裁切） ---------- */
+.ws-menu {
+  position: fixed;
+  z-index: 1300;
+  max-width: calc(100vw - 24px);
+  max-height: min(460px, calc(100vh - 88px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  border-radius: 16px;
+  background:
+    radial-gradient(circle at 92% -6%, rgba(221, 235, 155, 0.14), transparent 46%),
+    linear-gradient(172deg, #1b4034 0%, #16362c 55%, #122e25 100%);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 26px 64px rgba(4, 14, 10, 0.52), 0 6px 18px rgba(4, 14, 10, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  color: #f4f0e3;
+  animation: wsMenuIn 0.16s var(--ease) both;
+  transform-origin: top left;
+}
+.ws-menu::-webkit-scrollbar { width: 6px; }
+.ws-menu::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 99px; }
+@keyframes wsMenuIn {
+  from { opacity: 0; transform: translateY(-6px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.ws-menu__label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(247, 243, 231, 0.4);
+  padding: 6px 10px 8px;
+}
+.ws-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: rgba(247, 243, 231, 0.78);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.16s var(--ease), color 0.16s var(--ease);
+}
+.ws-menu__item:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fbf7ea;
+}
+.ws-menu__item:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: -2px;
+}
+.ws-menu__item:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.ws-menu__item.is-active {
+  background: rgba(221, 235, 155, 0.15);
+  color: #fbf7ea;
+}
+.ws-menu__mark {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px 9px 9px 3px;
+  background: linear-gradient(140deg, #ef7d58, #dd603e);
+  color: #fff8ec;
+  font-family: var(--font-serif);
+  font-size: 15px;
+  line-height: 1;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.ws-menu__text {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.32;
+}
+.ws-menu__text strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: inherit;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ws-menu__text small {
+  font-size: 10px;
+  font-weight: 400;
+  color: rgba(247, 243, 231, 0.42);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ws-menu__check {
+  flex: none;
+  display: inline-flex;
+  color: var(--lime);
+}
+.ws-menu__role {
+  flex: none;
+  font-style: normal;
+  font-size: 10px;
+  color: rgba(247, 243, 231, 0.38);
+  white-space: nowrap;
+}
+.ws-menu__sep {
+  height: 1px;
+  margin: 6px 6px;
+  background: rgba(255, 255, 255, 0.09);
+}
+.ws-menu__item--action {
+  color: rgba(247, 243, 231, 0.66);
+}
+.ws-menu__item--action > .icon {
+  flex: none;
+  color: var(--lime);
+}
+.ws-menu__item--danger:hover {
+  background: rgba(232, 103, 69, 0.2);
+  color: #ffe0d2;
+}
+.ws-menu__item--danger > .icon {
+  color: var(--coral);
+}
+.ws-menu__item--danger:focus-visible {
+  outline-color: var(--coral);
+}
+
+/* ---------- 侧栏底部退出登录按钮 ---------- */
+.sidebar__logout {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: rgba(247, 243, 231, 0.48);
+  cursor: pointer;
+  transition: background 0.16s var(--ease), color 0.16s var(--ease);
+}
+.sidebar__logout:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffd9c9;
+}
+.sidebar__logout:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 2px;
+}
+.sidebar__logout:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ---------- 响应式：与 layout.css 的折叠侧栏 / 底部导航对齐 ---------- */
+@media (max-width: 1180px) {
+  .ws-switch {
+    width: 100%;
+    display: flex;
+    justify-content: center;
+  }
+  .side-wsbtn {
+    display: inline-flex;
+  }
+  .sidebar__logout {
+    display: none;
+  }
+  .ws-menu {
+    transform-origin: top center;
+  }
+}
+
+@media (max-width: 760px) {
+  .ws-switch {
+    width: auto;
+    flex: none;
+    margin: 0 4px 0 0;
+    justify-content: flex-start;
+  }
+  .side-wsbtn {
+    width: 44px;
+    height: 46px;
+  }
+  .side-wsbtn__mark {
+    width: 32px;
+    height: 32px;
+    font-size: 17px;
+  }
+  .ws-menu {
+    transform-origin: bottom left;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-menu,
+  .ws-card__caret,
+  .side-wsbtn,
+  .sidebar__logout {
+    animation: none;
+    transition: none;
+  }
+}

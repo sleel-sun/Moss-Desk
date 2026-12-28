@@ -1,0 +1,7 @@
+/* ==========================================================================
+   Moss Desk · standalone pages bundle (demo site, live widget, preview)
+   Admin app styles are loaded separately by src/main.jsx.
+   ========================================================================== */
+@import './site-landing.css';
+@import './chat-widget.css';
+@import './widget-preview.css';
