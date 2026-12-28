@@ -5,7 +5,6 @@ import Icon from '../components/Icon.jsx';
 import { Avatar } from '../components/ui.jsx';
 import '../styles/auth.css';
 
-const DEMO_ACCOUNT = { email: 'lin@wildway.coffee', password: 'wildway123' };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SLUG_RE = /^[a-z0-9-]{3,32}$/;
 const MIN_PASSWORD = 8;
@@ -39,6 +38,25 @@ function usePageTitle(title) {
       document.title = previous;
     };
   }, [title]);
+}
+
+/** 读取站点公开配置：是否开放注册、是否展示演示账号、公开站点入口。 */
+function useAuthConfig() {
+  const [config, setConfig] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    api('/api/auth/config')
+      .then((data) => {
+        if (alive) setConfig(data && typeof data === 'object' ? data : {});
+      })
+      .catch(() => {
+        if (alive) setConfig({ registrationOpen: false, demoAccount: null, publicSitePath: null });
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return config;
 }
 
 function readQueryParam(key) {
@@ -194,7 +212,7 @@ function Sprig({ leafId }) {
   );
 }
 
-function AuthBrand({ variant = 'login' }) {
+function AuthBrand({ variant = 'login', siteLink = null }) {
   const story = BRAND_STORIES[variant] || BRAND_STORIES.login;
   return (
     <aside className="auth-brand" aria-label="Moss Desk 介绍">
@@ -233,17 +251,19 @@ function AuthBrand({ variant = 'login' }) {
       </figure>
       <div className="auth-brand__foot">
         <span>© {new Date().getFullYear()} Moss Desk</span>
-        <a href="/site/wildway" target="_blank" rel="noreferrer">看看演示商店 <Icon name="arrowUpRight" size={12} /></a>
+        {siteLink && (
+          <a href={siteLink.href} target="_blank" rel="noreferrer">{siteLink.label} <Icon name="arrowUpRight" size={12} /></a>
+        )}
       </div>
     </aside>
   );
 }
 
-function AuthLayout({ variant = 'login', wide = false, children }) {
+function AuthLayout({ variant = 'login', wide = false, siteLink = null, children }) {
   return (
     <div className={`auth-page auth-page--${variant}`}>
       <div className="auth-shell">
-        <AuthBrand variant={variant} />
+        <AuthBrand variant={variant} siteLink={siteLink} />
         <main className="auth-main">
           <div className={`auth-card ${wide ? 'auth-card--wide' : ''}`.trim()}>{children}</div>
         </main>
@@ -315,6 +335,12 @@ function ButtonSpinner() {
 
 export function LoginPage() {
   usePageTitle('登录 · Moss Desk');
+  const config = useAuthConfig();
+  const demoAccount = config?.demoAccount || null;
+  const registrationOpen = Boolean(config?.registrationOpen);
+  const siteLink = config?.publicSitePath
+    ? { href: config.publicSitePath, label: demoAccount ? '看看演示商店' : '看看公开站点' }
+    : null;
   const [form, setForm] = useState({ email: '', password: '' });
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
@@ -332,7 +358,8 @@ export function LoginPage() {
   };
 
   const fillDemo = () => {
-    setForm({ email: DEMO_ACCOUNT.email, password: DEMO_ACCOUNT.password });
+    if (!demoAccount) return;
+    setForm({ email: demoAccount.email, password: demoAccount.password });
     setErrors({});
     setFormError('');
   };
@@ -366,7 +393,7 @@ export function LoginPage() {
   };
 
   return (
-    <AuthLayout variant="login">
+    <AuthLayout variant="login" siteLink={siteLink}>
       <header className="auth-card__head">
         <span className="auth-card__kicker"><i aria-hidden="true" />Moss Desk · 登录</span>
         <h1 className="auth-title">欢迎回来<span className="auth-title__dot">.</span></h1>
@@ -431,6 +458,7 @@ export function LoginPage() {
         </button>
       </form>
 
+      {demoAccount && (
       <section className="auth-demo" aria-labelledby="login-demo-title">
         <div className="auth-demo__head">
           <span className="auth-demo__icon"><Icon name="coffee" size={16} /></span>
@@ -442,22 +470,27 @@ export function LoginPage() {
         <dl className="auth-demo__creds">
           <div>
             <dt>邮箱</dt>
-            <dd className="mono">{DEMO_ACCOUNT.email}</dd>
+            <dd className="mono">{demoAccount.email}</dd>
           </div>
           <div>
             <dt>密码</dt>
-            <dd className="mono">{DEMO_ACCOUNT.password}</dd>
+            <dd className="mono">{demoAccount.password}</dd>
           </div>
         </dl>
         <button type="button" className="auth-demo__fill" onClick={fillDemo} disabled={submitting}>
           <Icon name="sparkles" size={14} />一键填入演示账号
         </button>
       </section>
+      )}
 
-      <p className="auth-switch">
-        还没有工作区？
-        <a className="auth-link" href="/register">免费创建一个<Icon name="arrowRight" size={13} /></a>
-      </p>
+      {config && (registrationOpen ? (
+        <p className="auth-switch">
+          还没有工作区？
+          <a className="auth-link" href="/register">免费创建一个<Icon name="arrowRight" size={13} /></a>
+        </p>
+      ) : (
+        <p className="auth-switch">仅限受邀成员登录，没有账号请联系管理员发送邀请链接。</p>
+      ))}
     </AuthLayout>
   );
 }
@@ -468,6 +501,8 @@ export function LoginPage() {
 
 export function RegisterPage() {
   usePageTitle('创建账号 · Moss Desk');
+  const config = useAuthConfig();
+  const siteLink = config?.publicSitePath ? { href: config.publicSitePath, label: '看看公开站点' } : null;
   const [form, setForm] = useState({ name: '', email: '', password: '', workspaceName: '', slug: '' });
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
@@ -482,6 +517,34 @@ export function RegisterPage() {
     () => form.slug || suggestSlug(form.workspaceName),
     [form.slug, form.workspaceName],
   );
+
+  if (!config) {
+    return (
+      <AuthLayout variant="register" wide siteLink={siteLink}>
+        <div className="auth-state" role="status" aria-live="polite">
+          <span className="auth-state__mark"><LogoMark size={46} tone="forest" /></span>
+          <h1 className="auth-title">正在确认注册入口<span className="auth-title__dot">.</span></h1>
+          <p className="auth-card__sub">稍等片刻，马上就好…</p>
+          <span className="auth-state__bar" aria-hidden="true"><i /></span>
+        </div>
+      </AuthLayout>
+    );
+  }
+
+  if (!config.registrationOpen) {
+    return (
+      <AuthLayout variant="register" wide siteLink={siteLink}>
+        <header className="auth-card__head">
+          <span className="auth-card__kicker"><i aria-hidden="true" />Moss Desk · 注册已关闭</span>
+          <h1 className="auth-title">当前站点<span className="auth-title__accent">仅限邀请加入</span><span className="auth-title__dot">.</span></h1>
+          <p className="auth-card__sub">公开注册已关闭。请使用管理员发送的邀请链接加入工作区，或直接登录已有账号。</p>
+        </header>
+        <a className="btn btn--primary btn--lg btn--block auth-submit" href="/login">
+          前往登录<Icon name="arrowRight" size={16} />
+        </a>
+      </AuthLayout>
+    );
+  }
 
   const setField = (key) => (event) => {
     const raw = event.target.value;
@@ -533,7 +596,7 @@ export function RegisterPage() {
   };
 
   return (
-    <AuthLayout variant="register" wide>
+    <AuthLayout variant="register" wide siteLink={siteLink}>
       <header className="auth-card__head">
         <span className="auth-card__kicker"><i aria-hidden="true" />Moss Desk · 创建账号</span>
         <h1 className="auth-title">开一间自己的<span className="auth-title__accent">客服小屋</span><span className="auth-title__dot">.</span></h1>
@@ -701,6 +764,8 @@ export function InvitePage({ token } = {}) {
 
   const tenantName = String(invite?.tenantName || '').trim() || '团队';
   usePageTitle(phase === 'ready' && invite ? `加入 ${tenantName} · Moss Desk` : '团队邀请 · Moss Desk');
+  const config = useAuthConfig();
+  const siteLink = config?.publicSitePath ? { href: config.publicSitePath, label: '看看公开站点' } : null;
 
   const loadInvite = useCallback(async () => {
     if (!inviteToken) {
@@ -851,7 +916,7 @@ export function InvitePage({ token } = {}) {
   };
 
   return (
-    <AuthLayout variant="invite" wide>
+    <AuthLayout variant="invite" wide siteLink={siteLink}>
       {phase === 'loading' && (
         <div className="auth-state" role="status" aria-live="polite">
           <span className="auth-state__mark"><LogoMark size={46} tone="forest" /></span>

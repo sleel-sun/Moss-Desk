@@ -1,12 +1,12 @@
-# Moss Desk · 野径咖啡客服工作台
+# Moss Desk · 客服工作台
 
 一个可运行的类 Crisp 客服系统：**共享收件箱 + 联系人 + 知识库 + 自动化 + 数据洞察 + 多网站访客聊天组件 + 品牌演示商城**，并补齐了**真实登录鉴权、多租户、附件上传、SMTP 外部邮件、Stripe 支付接入与外部大模型调用**。
 
-为虚构咖啡品牌「野径咖啡 Wildway Coffee」打造，界面语言为简体中文，视觉沿用苔绿 / 奶油纸感 / 珊瑚橙的编辑设计体系。
+界面语言为简体中文，视觉沿用苔绿 / 奶油纸感 / 珊瑚橙的编辑设计体系；示例内容以虚构咖啡品牌「野径咖啡 Wildway Coffee」呈现，正式工作区可完全替换为自己的品牌与网站。
 
 > 这是一套可本地运行、可注册新租户、可对接到真实外部服务的完整应用，而不是只做界面的静态原型。外部服务需要填入你自己的密钥/服务器信息后才能联调；没有密钥时，AI、邮件与支付会各自走本地规则或沙箱模式，不影响系统其余部分使用。
 
-> **在线体验（外网）**：<https://moos.rust.eu.org/>　·　演示账号 `lin@wildway.coffee` / `wildway123`
+> **外网入口**：<https://moos.rust.eu.org/>　·　后台 <https://moos.rust.eu.org/login>　·　公开注册已关闭（仅限邀请加入），管理员账号由部署者保管，登录后可在 **设置 → 账号资料与密码** 修改邮箱与密码。
 
 ![登录页](docs/screenshots/login.png)
 
@@ -20,13 +20,12 @@ npm run build                   # 构建前端到 dist/
 npm start                       # 启动服务，默认 http://127.0.0.1:4310
 
 # 打开 http://127.0.0.1:4310
-# 或直接访问外网演示：https://moos.rust.eu.org/
-# 演示账号：lin@wildway.coffee / wildway123（登录页也提供「一键体验演示账号」）
+# 本地开发默认开放注册，可直接在 /register 创建工作区；正式部署见 deploy/README.md
 ```
 
-- 可通过环境变量 `PORT`（默认 `4310`）、`HOST`（默认 `0.0.0.0`）、`MOSS_DB_PATH`、`MOSS_DATA_DIR`、`MOSS_UPLOAD_DIR` 调整端口、监听地址、数据库、上传目录。
-- 首次启动自动建库并写入演示租户「野径咖啡」；当前仓库自带一份已重置的 `server/data/moss.db`。
-- 重置演示数据：设置 → 重置全部演示数据，或登录后 `POST /api/reset`（仅重置当前租户内容）。彻底清库：停服后删除 `server/data/moss.db*` 与 `server/data/uploads/`，重启即可重新播种。
+- 可通过环境变量 `PORT`（默认 `4310`）、`HOST`（默认 `0.0.0.0`）、`MOSS_DB_PATH`、`MOSS_DATA_DIR`、`MOSS_UPLOAD_DIR` 调整端口、监听地址、数据库、上传目录；`MOSS_ALLOW_REGISTRATION`（默认 `1`；`deploy/serve.sh` 默认为 `0`）控制是否开放公开注册，关闭后仅能通过邀请加入。
+- 首次启动且数据库为空时自动建库并写入演示租户「野径咖啡」（含演示账号 `lin@wildway.coffee` / `wildway123`）；正式环境的数据库文件不入库（`server/data/*.db` 已忽略），由部署机本地保存。
+- 重置演示数据：仅当前工作区为演示租户时，设置页会显示「重置全部演示数据」（或登录后 `POST /api/reset`）。彻底清库：停服后删除 `server/data/moss.db*` 与 `server/data/uploads/`，重启会重新播种演示数据，请谨慎操作。
 - 上传文件位于 `server/data/uploads/<租户>/`；加密密钥位于 `server/data/secret.key`（不要提交到公开仓库）。
 - 当前工作目录的 `node_modules` 软链到共享依赖目录；迁移到别处后执行上面的两条 `npm install` 即可。
 
@@ -42,6 +41,7 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 ```
 
 - 当前监听 `0.0.0.0:4310`：本机 <http://127.0.0.1:4310>，局域网 <http://192.168.33.222:4310>，外网 <https://moos.rust.eu.org/>（由部署环境的反向代理 / 隧道转发到本机 4310，该层配置不在本仓库内；`http://` 会自动 301 到 `https://`）。
+- 本机正式环境：`deploy/serve.sh` 默认设置 `MOSS_ALLOW_REGISTRATION=0`（关闭公开注册，仅邀请加入）；当前工作区为「客服工作台」（slug `support`），管理员示例账号 `admin@example.com`（密码不写入仓库，登录后请在 设置 → 账号资料与密码 修改）。旧演示账号与演示数据已清除，备份保留在本地 `backups/demo-20261228/`（不入库）。
 - 进程、日志与锁分别在 `logs/`：`server.log`、`server.pid`、`cron.log`。
 - 服务异常退出（包括被 `kill -9`）后，看门狗会在 2 分钟内自动拉起。
 - 迁移到有 root 的机器时，等价操作为在项目根目录执行 `node server/index.js`（可交给 systemd 托管）。
@@ -50,7 +50,7 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 
 | 路径 | 页面 | 说明 |
 | --- | --- | --- |
-| `/login`、`/register` | 登录 / 注册 | 账号密码登录、创建工作区、演示账号一键进入 |
+| `/login`、`/register` | 登录 / 注册 | 账号密码登录、创建工作区；公开注册关闭时注册页展示「仅限邀请加入」，登录页不再显示演示账号与注册入口 |
 | `/invite/:token` | 接受邀请 | 受邀成员设置姓名与密码后加入对应工作区 |
 | `/` | 收件箱 Inbox | 三栏工作台：会话列表 / 对话线程 / 访客资料与 AI 辅助 |
 | `/contacts` | 联系人 | 搜索、标签筛选、资料编辑、客户详情、历史对话、发起对话 |
@@ -58,7 +58,7 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 | `/automations` | 自动化 | 规则卡片、启停、运行与转化数据、模板新建流程 |
 | `/analytics` | 数据洞察 | 7/30 天趋势、KPI、渠道占比、热门话题、团队表现、CSV 导出 |
 | `/settings` | 设置 | 工作区、聊天组件、网站与嵌入、AI 助手、邮件、支付、团队成员、快捷回复、通知/重置 |
-| `/site`、`/site/:key` | 品牌官网 | 野径咖啡落地页（商品、订阅、FAQ、购物袋）与悬浮聊天组件；每个网站有自己的 key |
+| `/site`、`/site/:key` | 品牌官网 | 演示品牌落地页（商品、订阅、FAQ、购物袋）与悬浮聊天组件；每个网站有自己的 key，正式工作区默认网站 key 为 `support` |
 | `/widget`、`/widget/:key` | 组件预览 | 模拟浏览器内的内联聊天组件、实时预览与访客会话重置 |
 | `/embed/:key` | 嵌入页 | 供 `/embed.js` 以 iframe 方式加载的透明聊天组件页 |
 | `/pay/:orderNo` | 收银台 | 订单确认、Stripe Checkout 跳转或本地沙箱支付、支付结果同步 |
@@ -67,8 +67,8 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 
 ### 登录鉴权
 - 邮箱 + 密码注册/登录；密码以 `scrypt` 加盐哈希保存，会话 Cookie 为 `HttpOnly; SameSite=Lax`，会话落库 30 天。
-- 注册时自动创建个人账号、新工作区（租户）、默认设置、默认网站与初始快捷回复。
-- 支持登出、`/api/auth/me`、切换工作区（同一账号加入多个租户）、修改密码。
+- 注册时自动创建个人账号、新工作区（租户）、默认设置、默认网站与初始快捷回复。公开注册由 `MOSS_ALLOW_REGISTRATION` 控制（默认开启；`deploy/serve.sh` 默认关闭），关闭后 `/api/auth/register` 返回 403、登录/注册页自动隐藏演示账号与注册入口，但邀请链接加入不受影响。
+- 支持登出、`/api/auth/me`、切换工作区（同一账号加入多个租户）；登录后可在 **设置 → 账号资料与密码** 修改姓名、登录邮箱与密码，改密后其他设备上的旧会话立即失效。
 - 团队成员可生成一次性邀请链接（7 天有效）；受邀者打开 `/invite/:token` 设置姓名和密码即可加入工作区；支持重发邀请、调整角色、移除成员（禁止移除自己）。
 - 未登录访问工作台会被重定向到 `/login?next=…`，登录后回到原路径。
 
@@ -83,7 +83,7 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 - 脚本也可以带 `data-position="left"`、`data-color`、`data-bg` 做基础定制；加载后暴露 `window.MossWidget.open()` / `close()` / `toggle()` / `isOpen()` 以及 `site`、`origin`，可在自己的按钮里手动开关面板。
 - 域名白名单：留空 = 不限制；填写 `shop.example.com, *.example.com` 后，仅这些来源的宿主页面可以加载该网站的组件配置与发送访客消息，其他来源返回 403 `DOMAIN_NOT_ALLOWED`。
 - 每个网站的访客消息在收件箱里会带上对应网站标记；右侧资料卡和会话属性可区分来源网站。
-- 演示租户默认只有一个网站 `wildway`（官网）；在设置页可新建/编辑/删除网站并复制嵌入代码。
+- 每个工作区初始只有一个默认网站（key 为工作区 slug，如演示租户为 `wildway`、正式工作区为 `support`）；在设置页可新建/编辑/删除网站并复制嵌入代码。
 
 ### 附件上传
 - 收件箱输入框与访客聊天组件都支持附件：图片（PNG / JPEG / WebP / GIF）与 PDF，单文件最大 8 MB，单条消息最多 6 个。
@@ -215,12 +215,14 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
-| POST | `/api/auth/register` | 注册账号并创建工作区 |
+| GET | `/api/auth/config` | 公开配置：`registrationOpen`、`demoAccount`（仅演示账号仍有效时返回）、`publicSitePath` |
+| POST | `/api/auth/register` | 注册账号并创建工作区（公开注册关闭时返回 403 `REGISTRATION_CLOSED`） |
 | POST | `/api/auth/login` | 登录 |
 | POST | `/api/auth/logout` | 登出 |
 | GET | `/api/auth/me` | 当前用户、租户、成员信息 |
 | POST | `/api/auth/switch-tenant` | 切换当前工作区 |
-| POST | `/api/auth/change-password` | 修改密码 |
+| POST | `/api/auth/profile` | 修改当前账号的姓名与登录邮箱 |
+| POST | `/api/auth/change-password` | 修改密码（成功后使其他设备上的旧会话失效） |
 | POST | `/api/tenants` | 为当前用户创建另一个工作区 |
 | GET / POST | `/api/invites/:token` | 查看 / 接受邀请（需登录） |
 | POST | `/api/invites/:token/register` | 受邀者注册并加入 |
@@ -297,8 +299,9 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 - **支付**：购物袋下单 → 收银台 → 沙箱支付成功 → 订单状态/金额/成功页/确认邮件；Stripe 签名 webhook 与同步接口经过本地测试。
 - **后台回归**：收件箱 AI/快捷回复/内部备注/新建对话/状态更新；联系人搜索、筛选、新建、编辑、发起对话；知识库搜索、分类、草稿、发布；自动化启停与模板新建；数据洞察范围切换/图表/CSV；设置各页签保存与组件联动。
 - **移动端**：390×844 下登录、注册、官网、收件箱、联系人、知识库、自动化、数据洞察、设置各页签、收银台、邀请页均无横向溢出；移动端收件箱线程/返回、设置弹窗正常。
-- **外网入口**：2026-12-28 复验 <https://moos.rust.eu.org/> 可访问——首页、`/login`、`/site/wildway`、`/embed.js`、`/api/health` 均返回 200，`http://` 自动 301 到 `https://`；经外网域名登录后，后台返回的嵌入代码为 `https://moos.rust.eu.org/embed.js`。
-- **交付状态**：数据库已重置为干净的演示租户：1 个租户、1 个账号、4 位团队成员、13 位联系人、12 个会话、8 篇文章（含 1 篇草稿）、5 条自动化、5 条快捷回复、1 个默认网站、0 条测试订单/发件/附件。
+- **外网入口**：2026-12-28 复验 <https://moos.rust.eu.org/> 可访问——首页、`/login`、`/site/support`、`/embed.js`、`/api/health` 均返回 200，`http://` 自动 301 到 `https://`；经外网域名登录后，后台返回的嵌入代码为 `https://moos.rust.eu.org/embed.js`。
+- **正式环境配置（2026-12-28）**：备份原演示库后创建「客服工作台」（slug `support`）与管理员账号 `admin@example.com`，删除演示租户与其账号、会话、数据；`deploy/serve.sh` 默认关闭公开注册。验证：旧演示账号登录 401、`/api/auth/register` 403、新管理员登录 200、`/api/auth/config` 返回 `registrationOpen:false` 且 `demoAccount:null`；登录/注册页与设置页浏览器走查通过；账号资料与改密在临时库上完成 UI 回归（旧凭据失效、新凭据可登录）。
+- **交付状态**：正式库为 1 个租户（客服工作台 / `support`）、1 个管理员账号、1 个默认网站，业务数据为空；公开注册已关闭，演示账号已失效。原演示数据快照在 `backups/demo-20261228/`（不入库）。
 
 ## 已知边界
 

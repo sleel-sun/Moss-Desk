@@ -35,7 +35,9 @@ cd "/vol1/@appshare/fn-deepseek-harness/客服"
 - 项目目录：`/vol1/@appshare/fn-deepseek-harness/客服`
 - 监听：`0.0.0.0:4310`（本机 <http://127.0.0.1:4310>，局域网 <http://192.168.33.222:4310>，外网 <https://moos.rust.eu.org/>）
 - 外网入口：<https://moos.rust.eu.org/> 由部署环境的反向代理 / 隧道转发到本机 4310（该层配置不在本仓库内；`http://` 自动 301 到 `https://`）
-- 演示账号：`lin@wildway.coffee` / `wildway123`
+- 当前工作区：客服工作台（slug `support`），默认网站 key `support`
+- 管理员账号：`admin@example.com`（示例邮箱与初始密码，登录后请在 设置 → 账号资料与密码 修改；密码不写入仓库，由部署者保管）
+- 注册策略：公开注册已关闭（`deploy/serve.sh` 默认 `MOSS_ALLOW_REGISTRATION=0`，仅允许邀请链接加入）；需要临时开放时执行 `MOSS_ALLOW_REGISTRATION=1 ./deploy/serve.sh restart`，并同步 crontab 两行命令的环境变量前缀
 - 日志：`logs/server.log`（超过 8MB 在下一次启动时轮转为 `server.log.1`）
 - 看门狗输出：`logs/cron.log`
 - PID：`logs/server.pid`；锁：`logs/.serve.lock`
@@ -61,7 +63,7 @@ npm run build            # 改了前端才需要
 ./deploy/serve.sh status
 ```
 
-数据库与数据都在 `server/data/`（`moss.db`、`secret.key`、`uploads/`），重启与部署脚本不会改动它们。
+数据库与数据都在 `server/data/`（`moss.db`、`secret.key`、`uploads/`），重启与部署脚本不会改动它们；`server/data/*.db` 与 `backups/` 已忽略，不随代码提交。正式切换前的演示数据快照在 `backups/demo-20261228/`，可用于回滚。
 
 ## 改端口 / 监听地址
 
@@ -74,11 +76,11 @@ npm run build            # 改了前端才需要
 - **崩溃自愈实测**：`kill -9` 杀掉服务进程后不做任何操作，cron 看门狗在下一轮（约 1 分钟内）检测到健康检查失败并自动拉起新进程，`logs/server.log` 记录 `watchdog: health check failed` → `started: pid=…`。
 - 看门狗在服务健康时静默退出，不产生日志、不重复拉起进程。
 - 局域网访问：`http://192.168.33.222:4310` 返回 200。
-- 外网访问：<https://moos.rust.eu.org/> 返回 200，`/login`、`/site/wildway`、`/embed.js`、`/api/health` 均返回 200；经外网域名登录后后台生成的嵌入代码为 `https://moos.rust.eu.org/embed.js`。
-- 操作后演示数据未受影响（1 租户 / 1 账号 / 1 默认网站 / 12 会话）。
+- 外网访问：<https://moos.rust.eu.org/> 返回 200，`/login`、`/site/support`、`/embed.js`、`/api/health` 均返回 200；经外网域名登录后后台生成的嵌入代码为 `https://moos.rust.eu.org/embed.js`。
+- 正式环境配置（2026-12-28）：已清除演示租户与演示账号，创建「客服工作台」（`support`）与管理员 `admin@example.com`；验证旧演示账号登录 401、`/api/auth/register` 403、新管理员登录 200、`/api/auth/config` 返回 `registrationOpen:false` 且 `demoAccount:null`；当前数据为 1 租户 / 1 管理员 / 1 默认网站，业务数据为空。
 
 ## 运维提示
 
-- 服务监听 `0.0.0.0` 且自带演示账号，局域网与公网（<https://moos.rust.eu.org/>）均可访问；公开演示前请先在设置页修改密码或限制来源。
+- 服务监听 `0.0.0.0` 且对公网（<https://moos.rust.eu.org/>）开放；当前已关闭公开注册并清除演示账号，仍建议登录后尽快修改示例邮箱与初始密码，并定期备份 `server/data/`（数据库、`secret.key`、上传文件）与 `backups/`。
 - 如需临时维护：`./deploy/serve.sh uninstall` 先移除看门狗，避免看门狗把停掉的服务又拉起来；维护完再 `install`。
 - 如果要迁移到有 root 的机器，可改为 systemd unit，运行命令等价于：在项目目录执行 `node server/index.js`。

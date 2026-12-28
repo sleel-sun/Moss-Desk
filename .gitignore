@@ -6,11 +6,15 @@ server/node_modules/
 dist/
 
 # runtime data & secrets
+server/data/*.db
 server/data/secret.key
 server/data/uploads/
 server/data/*.db-wal
 server/data/*.db-shm
 *.log
+
+# local backups (formal-env migration snapshots)
+backups/
 
 # editor / OS
 .DS_Store

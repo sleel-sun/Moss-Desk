@@ -11,7 +11,8 @@
 #   deploy/serve.sh install     写入开机自启 + 看门狗 crontab（幂等），并立即启动
 #   deploy/serve.sh uninstall   移除 crontab 条目（不停止正在运行的服务）
 #
-# 环境变量：MOSS_PORT（默认 4310）、MOSS_HOST（默认 0.0.0.0）、NODE_BIN（可选）
+# 环境变量：MOSS_PORT（默认 4310）、MOSS_HOST（默认 0.0.0.0）、NODE_BIN（可选）、
+#   MOSS_ALLOW_REGISTRATION（默认 0：正式部署关闭公开注册，仅邀请加入；设 1 可重新开放）
 #
 # 自启原理：本机不能用 root/systemd，沿用宿主已有多项目惯例 ——
 #   用户 crontab `@reboot` 开机拉起 + `*/2` 看门狗探测 /api/health 失败即重启；
@@ -22,6 +23,7 @@ BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT="${MOSS_PORT:-4310}"
 export PORT
 export HOST="${MOSS_HOST:-0.0.0.0}"
+export MOSS_ALLOW_REGISTRATION="${MOSS_ALLOW_REGISTRATION:-0}"
 
 LOG_DIR="$BASE_DIR/logs"
 LOG="$LOG_DIR/server.log"

@@ -17,7 +17,7 @@ import {
   SESSION_COOKIE, newId, randomToken, normalizeEmail, isValidEmail, validatePassword, slugify, isValidSlug,
   hashPassword, verifyPassword, parseCookies, sessionCookie, clearSessionCookie, createSession, deleteSession,
   getAuth, authPayload, publicUser, publicTenant, publicMember, listTenantsForUser, findUserByEmail, createUser,
-  createInvite, findInvite, inviteInfo, acceptInvite,
+  createInvite, findInvite, inviteInfo, acceptInvite, DEMO_TENANT_ID,
 } from './auth.js';
 import { encryptSecret, decryptSecret } from './secrets.js';
 import {
@@ -34,9 +34,34 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.resolve(__dirname, '..', 'dist');
 const PORT = Number(process.env.PORT || 4310);
 const HOST = process.env.HOST || '0.0.0.0';
+// 公开注册开关：默认开启（本地/测试）；正式部署通过 MOSS_ALLOW_REGISTRATION=0 关闭，仅保留邀请加入。
+const REGISTRATION_OPEN = !['0', 'false', 'off', 'no'].includes(
+  String(process.env.MOSS_ALLOW_REGISTRATION ?? '1').trim().toLowerCase(),
+);
+const DEMO_EMAIL = 'lin@wildway.coffee';
+const DEMO_PASSWORD = 'wildway123';
 
 const db = openDb();
 ensureSeeded(db);
+
+/** 演示账号仅在库中确实存在且密码仍为初始演示密码时才对外提示。 */
+function currentDemoAccount() {
+  const user = findUserByEmail(db, DEMO_EMAIL);
+  const tenant = getTenantBySlug(db, DEMO_TENANT_SLUG);
+  if (!user || !tenant || !verifyPassword(DEMO_PASSWORD, user.password_hash)) return null;
+  const member = db.prepare('SELECT 1 AS x FROM tenant_members WHERE tenant_id=? AND user_id=? LIMIT 1').get(tenant.id, user.id);
+  if (!member) return null;
+  return { email: DEMO_EMAIL, password: DEMO_PASSWORD };
+}
+
+/** 登录/注册页底部展示的公开站点路径（首个租户的默认网站）。 */
+function currentPublicSitePath() {
+  const firstTenant = db.prepare('SELECT * FROM tenants ORDER BY created_at ASC, rowid ASC LIMIT 1').get();
+  if (!firstTenant) return null;
+  const site = db.prepare('SELECT key FROM websites WHERE tenant_id=? ORDER BY (key=?) DESC, created_at ASC, rowid ASC LIMIT 1')
+    .get(firstTenant.id, firstTenant.slug);
+  return site ? `/site/${encodeURIComponent(site.key)}` : null;
+}
 
 // ---------------------------------------------------------------------------
 // Realtime (SSE)
@@ -1049,7 +1074,14 @@ function route(method, pattern, handler) {
 // ---- health & auth --------------------------------------------------------
 route('GET', /^\/api\/health$/, async () => ({ status: 'ok', time: nowIso(), seed: SEED_VERSION }));
 
+route('GET', /^\/api\/auth\/config$/, async () => ({
+  registrationOpen: REGISTRATION_OPEN,
+  demoAccount: currentDemoAccount(),
+  publicSitePath: currentPublicSitePath(),
+}));
+
 route('POST', /^\/api\/auth\/register$/, async (ctx) => {
+  if (!REGISTRATION_OPEN) throw hErr(403, '当前站点已关闭公开注册，请通过邀请链接加入', 'REGISTRATION_CLOSED');
   const body = await readJsonBody(ctx.req);
   const name = requireText(body.name, '姓名', 40);
   const email = normalizeEmail(body.email);
@@ -1147,7 +1179,25 @@ route('POST', /^\/api\/auth\/change-password$/, async (ctx) => {
   const pwErr = validatePassword(body.newPassword);
   if (pwErr) throw hErr(400, pwErr, 'WEAK_PASSWORD');
   db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(body.newPassword), auth.user.id);
+  // 改密后让其他设备上的旧会话失效，保留当前会话。
+  db.prepare('DELETE FROM sessions WHERE user_id=? AND id<>?').run(auth.user.id, auth.token);
   return { ok: true };
+});
+
+route('POST', /^\/api\/auth\/profile$/, async (ctx) => {
+  const auth = requireAuth(ctx);
+  const body = await readJsonBody(ctx.req);
+  const name = requireText(body.name, '姓名', 40);
+  const email = normalizeEmail(body.email ?? auth.user.email);
+  if (!isValidEmail(email)) throw hErr(400, '邮箱格式不正确', 'INVALID_EMAIL');
+  if (email !== auth.user.email) {
+    const existing = findUserByEmail(db, email);
+    if (existing && existing.id !== auth.user.id) throw hErr(409, '该邮箱已被其他账号使用', 'EMAIL_TAKEN');
+  }
+  db.prepare('UPDATE users SET name=?, email=? WHERE id=?').run(name, email, auth.user.id);
+  db.prepare('UPDATE tenant_members SET name=?, email=? WHERE user_id=?').run(name, email, auth.user.id);
+  const fresh = getAuth(db, ctx.req);
+  return { ok: true, ...(fresh ? authPayload(fresh) : {}) };
 });
 
 // ---- invitations ----------------------------------------------------------
@@ -1256,6 +1306,7 @@ route('GET', /^\/api\/bootstrap$/, async (ctx) => {
   return {
     auth: authPayload(auth),
     currentUser: { ...auth.member },
+    isDemoTenant: auth.tenant.id === DEMO_TENANT_ID,
     workspace,
     widget,
     settings: settingsPayload(db, tid),

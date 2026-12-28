@@ -330,6 +330,10 @@ export default function Settings({ boot, setBoot, reload }) {
   const [billingWebhook, setBillingWebhook] = useState('');
   const [billingClearSecret, setBillingClearSecret] = useState(false);
   const [billingClearWebhook, setBillingClearWebhook] = useState(false);
+  const [profileForm, setProfileForm] = useState({ name: '', email: '' });
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [pwForm, setPwForm] = useState({ current: '', next: '', confirm: '' });
+  const [pwBusy, setPwBusy] = useState(false);
 
   useEffect(() => { setWsForm(pickWorkspace(ws)); }, [ws]);
   useEffect(() => { setNotifyForm({ ...notif }); }, [notif]);
@@ -354,6 +358,12 @@ export default function Settings({ boot, setBoot, reload }) {
   useEffect(() => {
     if (Array.isArray(boot.websites)) setWebList(sortWebsites(boot.websites));
   }, [boot.websites]);
+  useEffect(() => {
+    setProfileForm({
+      name: authUser.name || authMember.name || currentUser.name || '',
+      email: authUser.email || authMember.email || currentUser.email || '',
+    });
+  }, [authUser.name, authUser.email, authMember.name, authMember.email, currentUser.name, currentUser.email]);
 
   const [addOpen, setAddOpen] = useState(false);
   const [addForm, setAddForm] = useState({ name: '', email: '', role: '客服' });
@@ -572,6 +582,45 @@ export default function Settings({ boot, setBoot, reload }) {
       toast(err.message || '设置没有保存成功', 'error');
     } finally {
       setSaving(null);
+    }
+  };
+
+  const saveProfile = async (event) => {
+    event?.preventDefault?.();
+    if (profileBusy) return;
+    const name = profileForm.name.trim();
+    const email = profileForm.email.trim();
+    if (!name) { toast('请填写你的姓名', 'error'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('邮箱格式不正确，请检查一下', 'error'); return; }
+    setProfileBusy(true);
+    try {
+      await api('/api/auth/profile', { method: 'POST', body: { name, email } });
+      await reload();
+      setProfileForm({ name, email });
+      toast(email !== accountEmail ? '账号信息已更新，下次请使用新邮箱登录' : '账号信息已更新');
+    } catch (err) {
+      toast(err.message || '保存失败，请稍后再试', 'error');
+    } finally {
+      setProfileBusy(false);
+    }
+  };
+
+  const changePassword = async (event) => {
+    event?.preventDefault?.();
+    if (pwBusy) return;
+    const { current, next, confirm } = pwForm;
+    if (!current) { toast('请输入当前密码', 'error'); return; }
+    if (!next || next.length < 8) { toast('新密码至少 8 位', 'error'); return; }
+    if (next !== confirm) { toast('两次输入的新密码不一致', 'error'); return; }
+    setPwBusy(true);
+    try {
+      await api('/api/auth/change-password', { method: 'POST', body: { currentPassword: current, newPassword: next } });
+      setPwForm({ current: '', next: '', confirm: '' });
+      toast('密码已更新，其他设备上的登录已失效');
+    } catch (err) {
+      toast(err.message || '修改密码失败，请稍后再试', 'error');
+    } finally {
+      setPwBusy(false);
     }
   };
 
@@ -1412,6 +1461,105 @@ export default function Settings({ boot, setBoot, reload }) {
                 </div>
               </section>
 
+              <section className="card set-card">
+                <div className="set-card__head">
+                  <div>
+                    <span className="eyebrow">Account Security</span>
+                    <h3>账号资料与密码</h3>
+                    <p>修改登录邮箱、显示姓名与登录密码。邮箱变更后，下次请使用新邮箱登录。</p>
+                  </div>
+                  <span className="set-card__mark"><Icon name="edit" size={18} /></span>
+                </div>
+                <form className="form-grid set-form" onSubmit={saveProfile}>
+                  <label className="field">
+                    <span className="field__label">姓名</span>
+                    <input
+                      className="input"
+                      type="text"
+                      value={profileForm.name}
+                      maxLength={40}
+                      onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
+                      disabled={profileBusy}
+                      placeholder="你的姓名"
+                    />
+                  </label>
+                  <label className="field">
+                    <span className="field__label">登录邮箱</span>
+                    <input
+                      className="input"
+                      type="email"
+                      value={profileForm.email}
+                      onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
+                      disabled={profileBusy}
+                      autoComplete="email"
+                      placeholder="you@example.com"
+                    />
+                    <span className="field__hint">仅用于登录与账号恢复，不会展示给访客。</span>
+                  </label>
+                  <div className="field field--full">
+                    <button type="submit" className="btn btn--primary" disabled={profileBusy}>
+                      <Icon name="save" size={14} /> {profileBusy ? '保存中…' : '保存账号资料'}
+                    </button>
+                  </div>
+                </form>
+              </section>
+
+              <section className="card set-card">
+                <div className="set-card__head">
+                  <div>
+                    <span className="eyebrow">Password</span>
+                    <h3>修改登录密码</h3>
+                    <p>改密成功后，其他设备上的旧登录会失效，当前设备保持登录。</p>
+                  </div>
+                  <span className="set-card__mark"><Icon name="shield" size={18} /></span>
+                </div>
+                <form className="form-grid set-form" onSubmit={changePassword}>
+                  <label className="field">
+                    <span className="field__label">当前密码</span>
+                    <input
+                      className="input"
+                      type="password"
+                      value={pwForm.current}
+                      onChange={(e) => setPwForm({ ...pwForm, current: e.target.value })}
+                      disabled={pwBusy}
+                      autoComplete="current-password"
+                      placeholder="输入当前密码"
+                    />
+                  </label>
+                  <label className="field">
+                    <span className="field__label">新密码</span>
+                    <input
+                      className="input"
+                      type="password"
+                      value={pwForm.next}
+                      onChange={(e) => setPwForm({ ...pwForm, next: e.target.value })}
+                      disabled={pwBusy}
+                      autoComplete="new-password"
+                      placeholder="至少 8 位"
+                    />
+                    <span className="field__hint">至少 8 位，建议混合大小写字母、数字与符号。</span>
+                  </label>
+                  <label className="field">
+                    <span className="field__label">确认新密码</span>
+                    <input
+                      className="input"
+                      type="password"
+                      value={pwForm.confirm}
+                      onChange={(e) => setPwForm({ ...pwForm, confirm: e.target.value })}
+                      disabled={pwBusy}
+                      autoComplete="new-password"
+                      placeholder="再输入一次新密码"
+                    />
+                  </label>
+                  <div className="field field--full">
+                    <button type="submit" className="btn btn--primary" disabled={pwBusy}>
+                      <Icon name="save" size={14} /> {pwBusy ? '更新中…' : '更新登录密码'}
+                    </button>
+                  </div>
+                </form>
+              </section>
+
+              {boot.isDemoTenant && (
               <section className="card set-card set-danger">
                 <div className="set-card__head">
                   <div>
@@ -1430,6 +1578,7 @@ export default function Settings({ boot, setBoot, reload }) {
                   </button>
                 </div>
               </section>
+              )}
             </>
           )}
 
