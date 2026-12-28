@@ -29,6 +29,9 @@ import {
   priceOrder, createStripeCheckout, retrieveStripeSession, verifyStripeWebhook, testStripeKey, isStripePaidStatus,
 } from './billing.js';
 import { AUTOMATION_TEMPLATES } from './seed.js';
+import {
+  createPushService, buildVisitorPushBody, buildVisitorPushTitle, visitorDisplayName,
+} from './push.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.resolve(__dirname, '..', 'dist');
@@ -43,6 +46,8 @@ const DEMO_PASSWORD = 'wildway123';
 
 const db = openDb();
 ensureSeeded(db);
+// MOSS PUSH v1 — mobile client push (devices, events, SSE stream, APNs).
+const pushService = createPushService({ db });
 
 /** 演示账号仅在库中确实存在且密码仍为初始演示密码时才对外提示。 */
 function currentDemoAccount() {
@@ -913,6 +918,27 @@ async function widgetMessagesResponse(ctx, key) {
   emitAdmin(tenant.id, 'conversation.updated', { conversationId: conversation.id, conversation: adminConversation });
   emitWidget(tenant.id, contact.id, 'message', { conversationId: conversation.id, message: visitorMap, conversation: adminConversation });
   emitWidget(tenant.id, contact.id, 'conversation.updated', { conversationId: conversation.id, conversation: adminConversation });
+
+  // MOSS PUSH v1 — notify logged-in mobile clients (SSE + APNs) about this visitor message.
+  // Runs after the admin/widget SSE emits and before the auto reply, so the notification
+  // always describes the visitor's message (never the bot reply). Push failures are logged
+  // and swallowed: a broken APNs setup must never break the visitor response.
+  try {
+    const visitorName = visitorDisplayName(contact);
+    pushService.createEvent({
+      tenantId: tenant.id,
+      userId: null,
+      actorUserId: null,
+      kind: created ? 'conversation.new' : 'message.new',
+      title: buildVisitorPushTitle(created, visitorName),
+      body: buildVisitorPushBody({ text, attachments: publicAttachments }),
+      conversationId: conversation.id,
+      messageId: message.id,
+      data: { visitorName },
+    });
+  } catch (err) {
+    console.warn(`[push] 创建访客消息推送事件失败（tenant=${tenant.id} conversation=${conversation.id}）：${err?.message || err}`);
+  }
 
   // Auto reply on the first message of a fresh conversation: real model if configured and enabled,
   // otherwise the widget's canned auto reply.
@@ -2452,6 +2478,66 @@ route('POST', /^\/api\/webhooks\/stripe$/, async (ctx) => {
   } catch (err) {
     throw hErr(500, '订单确认失败，请稍后重试', 'ORDER_UPDATE_FAILED');
   }
+});
+
+// ---- client push (MOSS PUSH v1) -------------------------------------------
+// Cookie-authenticated device management + test notification.
+route('GET', /^\/api\/client\/push\/status$/, async (ctx) => {
+  const auth = requireAuth(ctx);
+  return pushService.getStatus(auth);
+});
+
+route('POST', /^\/api\/client\/push\/devices$/, async (ctx) => {
+  const auth = requireAuth(ctx);
+  const body = await readJsonBody(ctx.req);
+  return pushService.registerDevice(auth, body);
+});
+
+route('PATCH', /^\/api\/client\/push\/devices\/([^/]+)$/, async (ctx) => {
+  const auth = requireAuth(ctx);
+  const body = await readJsonBody(ctx.req);
+  return pushService.patchDevice(auth, ctx.params[0], body);
+});
+
+route('DELETE', /^\/api\/client\/push\/devices\/([^/]+)$/, async (ctx) => {
+  const auth = requireAuth(ctx);
+  return pushService.deleteDevice(auth, ctx.params[0]);
+});
+
+route('POST', /^\/api\/client\/push\/test$/, async (ctx) => {
+  const auth = requireAuth(ctx);
+  const result = await pushService.testEvent(auth);
+  // Foreground fallback for the Web bridge (App.jsx listens for `push.test`).
+  emitAdmin(auth.tenant.id, 'push.test', { event: result.event });
+  return result;
+});
+
+// Bearer-authenticated device endpoints (no cookie).
+// NOTE: the stream endpoint must be registered here (not in the special-case block
+// above handleRequest) so auth/validation failures are returned as JSON errors.
+route('GET', /^\/api\/client\/push\/stream$/, async (ctx) => {
+  const device = pushService.authenticateDevice(ctx.req);
+  pushService.requireEnabled(device);
+  // openStream writes headers + replay synchronously; mark handled so no JSON is sent.
+  pushService.openStream(ctx.req, ctx.res, device, ctx.query);
+  ctx.handled = true;
+  return undefined;
+});
+
+route('GET', /^\/api\/client\/push\/pending$/, async (ctx) => {
+  const device = pushService.authenticateDevice(ctx.req);
+  return pushService.pending(device, ctx.query);
+});
+
+route('POST', /^\/api\/client\/push\/apns-token$/, async (ctx) => {
+  const device = pushService.authenticateDevice(ctx.req);
+  const body = await readJsonBody(ctx.req);
+  return pushService.setApnsToken(device, body);
+});
+
+route('POST', /^\/api\/client\/push\/unregister$/, async (ctx) => {
+  const device = pushService.authenticateDevice(ctx.req);
+  return pushService.unregisterDevice(device);
 });
 
 // ---------------------------------------------------------------------------

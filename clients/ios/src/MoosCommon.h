@@ -22,6 +22,38 @@
 /// User-Agent suffix so the web app / access logs can identify the shell.
 #define MOOS_USER_AGENT_TOKEN   @"MoosDesk/1.0"
 
+/// Push (MOSS PUSH v1): JSON string of the last `pushStart` config
+/// (`serverUrl`, `token`, `deviceKey`, `deviceId`, `latestSeq`, `enabled`,
+/// `apnsConfigured`) written by WebViewController.
+#define MOOS_PUSH_CONFIG_KEY                    @"moosPushConfig"
+/// Conversation id waiting to be opened (cold start / page not ready yet).
+/// Mirrors the Android shell's extra and the Web's `__mossPendingConversation`.
+#define MOOS_PUSH_PENDING_CONVERSATION_KEY      @"moosPushPendingConversation"
+/// Posted by AppDelegate (on the main thread) with userInfo @{@"token": hex}.
+#define MOOS_PUSH_DEVICE_TOKEN_NOTIFICATION     @"MoosPushDeviceTokenNotification"
+/// Posted by AppDelegate (on the main thread) with userInfo @{@"error": msg}.
+#define MOOS_PUSH_REGISTRATION_FAILED_NOTIFICATION @"MoosPushRegistrationFailedNotification"
+
+/// Extracts a trimmed conversation id from a push payload / notification
+/// userInfo. Accepts strings and numbers; returns nil when absent or empty.
+static inline NSString *MoosConversationIdFromPayload(id payload) {
+    if (![payload isKindOfClass:[NSDictionary class]]) {
+        return nil;
+    }
+    id value = ((NSDictionary *)payload)[@"conversationId"];
+    NSString *text = nil;
+    if ([value isKindOfClass:[NSString class]]) {
+        text = (NSString *)value;
+    } else if ([value isKindOfClass:[NSNumber class]]) {
+        text = [(NSNumber *)value stringValue];
+    }
+    if (text == nil) {
+        return nil;
+    }
+    text = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return text.length > 0 ? text : nil;
+}
+
 /// 0xRRGGBB -> UIColor
 static inline UIColor *MoosColor(uint32_t rgb) {
     return [UIColor colorWithRed:((CGFloat)((rgb >> 16) & 0xFF)) / 255.0

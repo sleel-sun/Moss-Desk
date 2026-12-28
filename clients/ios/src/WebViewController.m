@@ -13,10 +13,70 @@
 #import <WebKit/WebKit.h>
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <UserNotifications/UserNotifications.h>
 
 static void *kMoosKVOContext = &kMoosKVOContext;
 static NSString *const kMoosBridgeName = @"moosApp";
 static NSString *const kMoosBarTitleDefault = @"Moss Desk 客服";
+
+/// Coerces JS/JSON values (NSString / NSNumber / missing) into an NSString.
+static NSString *MoosStringValue(id value) {
+    if ([value isKindOfClass:[NSString class]]) {
+        return (NSString *)value;
+    }
+    if ([value isKindOfClass:[NSNumber class]]) {
+        return [(NSNumber *)value stringValue];
+    }
+    return @"";
+}
+
+static BOOL MoosBoolValue(id value) {
+    if ([value isKindOfClass:[NSNumber class]]) {
+        return [(NSNumber *)value boolValue];
+    }
+    if ([value isKindOfClass:[NSString class]]) {
+        return [(NSString *)value boolValue];
+    }
+    return NO;
+}
+
+/// APNs environment uploaded to /api/client/push/apns-token. Build with
+/// MOOS_APNS_PRODUCTION=1 (see build.sh) to target production.
+static NSString *MoosApnsEnvironment(void) {
+#if defined(MOOS_APNS_PRODUCTION) && MOOS_APNS_PRODUCTION
+    return @"production";
+#else
+    return @"sandbox";
+#endif
+}
+
+/// Single-quoted JS string literal with a conservative escape set (quotes,
+/// backslashes, control characters and JS line separators).
+static NSString *MoosJSStringLiteral(NSString *value) {
+    NSString *text = value ?: @"";
+    NSMutableString *out = [NSMutableString stringWithString:@"'"];
+    for (NSUInteger i = 0; i < text.length; i++) {
+        unichar c = [text characterAtIndex:i];
+        switch (c) {
+            case '\\': [out appendString:@"\\\\"]; break;
+            case '\'': [out appendString:@"\\'"]; break;
+            case '\n': [out appendString:@"\\n"]; break;
+            case '\r': [out appendString:@"\\r"]; break;
+            case '\t': [out appendString:@"\\t"]; break;
+            case 0x2028: [out appendString:@"\\u2028"]; break;
+            case 0x2029: [out appendString:@"\\u2029"]; break;
+            default:
+                if (c < 0x20) {
+                    [out appendFormat:@"\\u%04x", (unsigned int)c];
+                } else {
+                    [out appendFormat:@"%C", c];
+                }
+                break;
+        }
+    }
+    [out appendString:@"'"];
+    return out;
+}
 
 #pragma mark - Weak script message proxy
 
@@ -101,6 +161,27 @@ static NSString *const kMoosBarTitleDefault = @"Moss Desk 客服";
 @property (nonatomic, strong, nullable) WKDownload *activeDownload;
 @property (nonatomic, strong, nullable) NSURL *activeDownloadDestination;
 
+// Push (MOSS PUSH v1): APNs device-token upload + foreground local fallback
+@property (nonatomic, assign) BOOL pageReady;
+@property (nonatomic, strong, nullable) NSDictionary *pushConfig;
+@property (nonatomic, assign) BOOL apnsReady;
+@property (nonatomic, assign) BOOL pushStateValid;
+@property (nonatomic, copy, nullable) NSString *lastPushError;
+
+- (nullable NSDictionary *)storedPushConfig;
+- (nullable NSDictionary *)activePushConfig;
+- (void)savePushConfig:(nullable NSDictionary *)config;
+- (NSDictionary *)sanitizedPushConfig:(NSDictionary *)raw;
+- (void)handlePushStartWithBody:(NSDictionary *)body;
+- (void)handlePushStop;
+- (void)handlePushForegroundNotifyWithBody:(NSDictionary *)body;
+- (void)pushDeviceTokenReceived:(NSNotification *)note;
+- (void)pushRegistrationFailed:(NSNotification *)note;
+- (void)reportPushState:(BOOL)ready error:(nullable NSString *)error;
+- (void)evaluatePushState;
+- (NSString *)openConversationScriptForId:(NSString *)conversationId;
+- (void)deliverPendingConversationIfAny;
+
 @end
 
 @implementation WebViewController
@@ -124,6 +205,16 @@ static NSString *const kMoosBarTitleDefault = @"Moss Desk 客服";
     [self buildWebView];
     [self buildErrorView];
 
+    NSNotificationCenter *notificationCenter = [NSNotificationCenter defaultCenter];
+    [notificationCenter addObserver:self
+                           selector:@selector(pushDeviceTokenReceived:)
+                               name:MOOS_PUSH_DEVICE_TOKEN_NOTIFICATION
+                             object:nil];
+    [notificationCenter addObserver:self
+                           selector:@selector(pushRegistrationFailed:)
+                               name:MOOS_PUSH_REGISTRATION_FAILED_NOTIFICATION
+                             object:nil];
+
     [self.webView addObserver:self forKeyPath:@"estimatedProgress" options:NSKeyValueObservingOptionNew context:kMoosKVOContext];
     [self.webView addObserver:self forKeyPath:@"canGoBack" options:NSKeyValueObservingOptionNew context:kMoosKVOContext];
     [self.webView addObserver:self forKeyPath:@"title" options:NSKeyValueObservingOptionNew context:kMoosKVOContext];
@@ -144,6 +235,7 @@ static NSString *const kMoosBarTitleDefault = @"Moss Desk 客服";
     [self.webView removeObserver:self forKeyPath:@"estimatedProgress" context:kMoosKVOContext];
     [self.webView removeObserver:self forKeyPath:@"canGoBack" context:kMoosKVOContext];
     [self.webView removeObserver:self forKeyPath:@"title" context:kMoosKVOContext];
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 - (UIStatusBarStyle)preferredStatusBarStyle {
@@ -434,6 +526,7 @@ static NSString *const kMoosBarTitleDefault = @"Moss Desk 客服";
 }
 
 - (void)showErrorWithTitle:(NSString *)title message:(NSString *)message {
+    self.pageReady = NO;
     self.errorTitleLabel.text = title.length > 0 ? title : @"无法连接到服务器";
     self.errorDetailLabel.text = message;
     self.errorHintLabel.text = [NSString stringWithFormat:@"当前地址：%@", self.serverURL];
@@ -840,6 +933,7 @@ static NSString *const kMoosBarTitleDefault = @"Moss Desk 客服";
 }
 
 - (void)webView:(WKWebView *)webView didStartProvisionalNavigation:(WKNavigation *)navigation {
+    self.pageReady = NO;
     [self hideError];
 }
 
@@ -852,6 +946,14 @@ static NSString *const kMoosBarTitleDefault = @"Moss Desk 客服";
     [self updateBackButton];
     self.progressView.progress = 1.0;
     self.progressView.hidden = YES;
+    self.pageReady = YES;
+    // Deliver a conversation id from a notification tap (cold start or a tap
+    // that arrived while this page was still loading), then re-publish the
+    // push state in case the token finished uploading before the page loaded.
+    [self deliverPendingConversationIfAny];
+    if (self.pushStateValid) {
+        [self evaluatePushState];
+    }
 }
 
 - (void)webView:(WKWebView *)webView didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
@@ -1453,6 +1555,350 @@ static NSString *const kMoosBarTitleDefault = @"Moss Desk 客服";
     }];
 }
 
+#pragma mark - Push (MOSS PUSH v1: APNs + foreground local fallback)
+
+- (nullable NSDictionary *)storedPushConfig {
+    id stored = [[NSUserDefaults standardUserDefaults] objectForKey:MOOS_PUSH_CONFIG_KEY];
+    if ([stored isKindOfClass:[NSDictionary class]]) {
+        return (NSDictionary *)stored;
+    }
+    if ([stored isKindOfClass:[NSString class]]) {
+        NSData *data = [(NSString *)stored dataUsingEncoding:NSUTF8StringEncoding];
+        if (data != nil) {
+            id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            if ([parsed isKindOfClass:[NSDictionary class]]) {
+                return (NSDictionary *)parsed;
+            }
+        }
+    }
+    return nil;
+}
+
+- (nullable NSDictionary *)activePushConfig {
+    if (self.pushConfig == nil) {
+        self.pushConfig = [self storedPushConfig];
+    }
+    return self.pushConfig;
+}
+
+- (void)savePushConfig:(nullable NSDictionary *)config {
+    self.pushConfig = config;
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (config == nil) {
+        [defaults removeObjectForKey:MOOS_PUSH_CONFIG_KEY];
+    } else {
+        NSData *data = [NSJSONSerialization dataWithJSONObject:config options:0 error:nil];
+        NSString *json = (data != nil) ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+        if (json.length > 0) {
+            [defaults setObject:json forKey:MOOS_PUSH_CONFIG_KEY];
+        }
+    }
+    [defaults synchronize];
+}
+
+- (NSDictionary *)sanitizedPushConfig:(NSDictionary *)raw {
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    out[@"serverUrl"] = MoosStringValue(raw[@"serverUrl"]);
+    out[@"token"] = MoosStringValue(raw[@"token"]);
+    out[@"deviceKey"] = MoosStringValue(raw[@"deviceKey"]);
+    out[@"deviceId"] = MoosStringValue(raw[@"deviceId"]);
+    id latestSeq = raw[@"latestSeq"];
+    out[@"latestSeq"] = [latestSeq isKindOfClass:[NSNumber class]] ? latestSeq : @0;
+    out[@"enabled"] = @(MoosBoolValue(raw[@"enabled"]));
+    out[@"apnsConfigured"] = @(MoosBoolValue(raw[@"apnsConfigured"]));
+    return out;
+}
+
+/// Bridge action `pushStart`: stores the Web's push config, requests
+/// notification permission (needed for APNs and for the local fallback) and,
+/// when enabled + APNs configured, registers with APNs on the main thread.
+- (void)handlePushStartWithBody:(NSDictionary *)body {
+    id raw = body[@"config"];
+    if ([raw isKindOfClass:[NSString class]]) {
+        NSData *data = [(NSString *)raw dataUsingEncoding:NSUTF8StringEncoding];
+        raw = (data != nil) ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    }
+    if (![raw isKindOfClass:[NSDictionary class]]) {
+        [self reportPushState:NO error:@"推送配置无效"];
+        return;
+    }
+    NSDictionary *config = [self sanitizedPushConfig:(NSDictionary *)raw];
+    [self savePushConfig:config];
+
+    if (![config[@"enabled"] boolValue]) {
+        [self reportPushState:NO error:nil];
+        return;
+    }
+
+    BOOL apnsConfigured = [config[@"apnsConfigured"] boolValue];
+    __weak typeof(self) weakSelf = self;
+    [[UNUserNotificationCenter currentNotificationCenter]
+        requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge)
+                      completionHandler:^(BOOL granted, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            WebViewController *strongSelf = weakSelf;
+            if (strongSelf == nil) {
+                return;
+            }
+            if (!granted) {
+                NSString *message = error.localizedDescription.length > 0 ? error.localizedDescription : @"通知权限未授权";
+                [strongSelf reportPushState:NO error:message];
+                return;
+            }
+            NSDictionary *current = [strongSelf activePushConfig];
+            if (current == nil || ![current[@"enabled"] boolValue]) {
+                // pushStop() ran while the permission prompt was showing.
+                return;
+            }
+            if (!apnsConfigured) {
+                // No Apple key configured on the server, so there is nothing to
+                // upload: stay on the foreground local-notification fallback.
+                [strongSelf reportPushState:NO error:@"服务端未配置 APNs"];
+                return;
+            }
+            [[UIApplication sharedApplication] registerForRemoteNotifications];
+            // AppDelegate reports the final state from didRegister / didFail.
+        });
+    }];
+}
+
+/// Bridge action `pushStop`: forget config + pending deep link, unregister from
+/// APNs and tell the Web we are no longer ready.
+- (void)handlePushStop {
+    [self savePushConfig:nil];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults removeObjectForKey:MOOS_PUSH_PENDING_CONVERSATION_KEY];
+    [defaults synchronize];
+    [[UIApplication sharedApplication] unregisterForRemoteNotifications];
+    [self reportPushState:NO error:nil];
+}
+
+/// Bridge action `pushForegroundNotify`: immediate local notification used by
+/// the Web when APNs is unavailable (`apnsReady === false`).
+- (void)handlePushForegroundNotifyWithBody:(NSDictionary *)body {
+    // Web only calls this when apnsReady === false; the guard keeps a signed
+    // build from showing a local banner on top of the APNs one.
+    if (self.apnsReady) {
+        return;
+    }
+    NSString *title = MoosStringValue(body[@"title"]);
+    NSString *message = MoosStringValue(body[@"body"]);
+    NSString *conversationId = MoosStringValue(body[@"conversationId"]);
+    if (title.length == 0 && message.length == 0) {
+        return;
+    }
+    UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
+    content.title = title.length > 0 ? title : @"Moss Desk 客服";
+    content.body = message;
+    content.sound = [UNNotificationSound defaultSound];
+    if (conversationId.length > 0) {
+        content.userInfo = @{@"conversationId": conversationId};
+    }
+    NSString *identifier = [NSString stringWithFormat:@"moss-local-%@", NSUUID.UUID.UUIDString];
+    UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:identifier
+                                                                          content:content
+                                                                          trigger:nil];
+    [[UNUserNotificationCenter currentNotificationCenter] addNotificationRequest:request
+                                                           withCompletionHandler:^(NSError *error) {
+        if (error != nil) {
+            NSLog(@"[MoosDesk] foreground local notification failed: %@", error.localizedDescription);
+        }
+    }];
+}
+
+/// AppDelegate registered an APNs device token (hex): upload it to the server
+/// with the device bearer token from the push config.
+- (void)pushDeviceTokenReceived:(NSNotification *)note {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self pushDeviceTokenReceived:note];
+        });
+        return;
+    }
+    NSString *token = MoosStringValue(note.userInfo[@"token"]);
+    if (token.length == 0) {
+        return;
+    }
+    NSDictionary *config = [self activePushConfig];
+    if (config == nil || ![config[@"enabled"] boolValue]) {
+        return;
+    }
+    if (![config[@"apnsConfigured"] boolValue]) {
+        [self reportPushState:NO error:@"服务端未配置 APNs"];
+        return;
+    }
+    NSString *serverURL = MoosStringValue(config[@"serverUrl"]);
+    NSString *deviceToken = MoosStringValue(config[@"token"]);
+    if (serverURL.length == 0 || deviceToken.length == 0) {
+        [self reportPushState:NO error:@"推送配置缺少服务器地址或设备凭证"];
+        return;
+    }
+    while ([serverURL hasSuffix:@"/"]) {
+        serverURL = [serverURL substringToIndex:serverURL.length - 1];
+    }
+    NSURL *url = [NSURL URLWithString:[serverURL stringByAppendingString:@"/api/client/push/apns-token"]];
+    if (url == nil) {
+        [self reportPushState:NO error:@"服务器地址无效"];
+        return;
+    }
+    NSDictionary *payload = @{@"token": token, @"environment": MoosApnsEnvironment()};
+    NSData *bodyData = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+    if (bodyData == nil) {
+        [self reportPushState:NO error:@"APNs token 编码失败"];
+        return;
+    }
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    request.HTTPMethod = @"POST";
+    request.timeoutInterval = 20.0;
+    request.HTTPBody = bodyData;
+    [request setValue:[@"Bearer " stringByAppendingString:deviceToken] forHTTPHeaderField:@"Authorization"];
+    [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+
+    NSString *expectedDeviceToken = deviceToken;
+    __weak typeof(self) weakSelf = self;
+    NSURLSessionDataTask *task = [[NSURLSession sharedSession]
+        dataTaskWithRequest:request
+          completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            WebViewController *strongSelf = weakSelf;
+            if (strongSelf == nil) {
+                return;
+            }
+            // Ignore a stale response if pushStop / a new login replaced the config.
+            NSDictionary *current = [strongSelf activePushConfig];
+            BOOL stillValid = current != nil &&
+                              [current[@"enabled"] boolValue] &&
+                              [MoosStringValue(current[@"token"]) isEqualToString:expectedDeviceToken];
+            if (!stillValid) {
+                return;
+            }
+            if (error != nil) {
+                NSString *message = error.localizedDescription.length > 0 ? error.localizedDescription : @"网络错误";
+                [strongSelf reportPushState:NO
+                                      error:[NSString stringWithFormat:@"APNs token 上传失败：%@", message]];
+                return;
+            }
+            NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]]
+                ? [(NSHTTPURLResponse *)response statusCode] : 0;
+            if (status == 200) {
+                [strongSelf reportPushState:YES error:nil];
+                return;
+            }
+            NSString *detail = @"";
+            if (data.length > 0) {
+                id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                if ([parsed isKindOfClass:[NSDictionary class]]) {
+                    NSString *err = MoosStringValue(((NSDictionary *)parsed)[@"error"]);
+                    NSString *code = MoosStringValue(((NSDictionary *)parsed)[@"code"]);
+                    if (err.length > 0) {
+                        detail = code.length > 0 ? [NSString stringWithFormat:@"%@ (%@)", err, code] : err;
+                    } else {
+                        detail = code;
+                    }
+                }
+            }
+            NSString *message = detail.length > 0
+                ? [NSString stringWithFormat:@"APNs token 上传失败（HTTP %ld：%@）", (long)status, detail]
+                : [NSString stringWithFormat:@"APNs token 上传失败（HTTP %ld）", (long)status];
+            [strongSelf reportPushState:NO error:message];
+        });
+    }];
+    [task resume];
+}
+
+/// AppDelegate could not register with APNs (unsigned IPA has no
+/// aps-environment entitlement; simulator; no network ...).
+- (void)pushRegistrationFailed:(NSNotification *)note {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self pushRegistrationFailed:note];
+        });
+        return;
+    }
+    NSDictionary *config = [self activePushConfig];
+    if (config == nil || ![config[@"enabled"] boolValue]) {
+        return;
+    }
+    NSString *message = MoosStringValue(note.userInfo[@"error"]);
+    [self reportPushState:NO error:(message.length > 0 ? message : @"APNs 注册失败")];
+}
+
+/// Reports `{apnsReady, error?}` to the Web via `window.__mossNativePushState`.
+- (void)reportPushState:(BOOL)ready error:(nullable NSString *)error {
+    self.apnsReady = ready;
+    self.lastPushError = ready ? nil : error;
+    self.pushStateValid = YES;
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self evaluatePushState];
+        });
+        return;
+    }
+    [self evaluatePushState];
+}
+
+- (void)evaluatePushState {
+    NSMutableDictionary *state = [NSMutableDictionary dictionary];
+    state[@"apnsReady"] = @(self.apnsReady);
+    if (!self.apnsReady && self.lastPushError.length > 0) {
+        state[@"error"] = self.lastPushError;
+    }
+    NSData *data = [NSJSONSerialization dataWithJSONObject:state options:0 error:nil];
+    NSString *json = (data != nil) ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+    if (json.length == 0) {
+        json = self.apnsReady ? @"{\"apnsReady\":true}" : @"{\"apnsReady\":false}";
+    }
+    NSString *js = [NSString stringWithFormat:@"window.__mossNativePushState && window.__mossNativePushState(%@)", json];
+    [self.webView evaluateJavaScript:js completionHandler:nil];
+}
+
+#pragma mark - Push deep link (open conversation)
+
+- (NSString *)openConversationScriptForId:(NSString *)conversationId {
+    NSString *literal = MoosJSStringLiteral(conversationId);
+    return [NSString stringWithFormat:
+        @"(function(id){ if (typeof window.mossOpenConversation === 'function') window.mossOpenConversation(id); else window.__mossPendingConversation = id; })(%@)",
+        literal];
+}
+
+- (void)openConversation:(NSString *)conversationId {
+    NSString *trimmed = [(conversationId ?: @"") stringByTrimmingCharactersInSet:
+                         [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) {
+        return;
+    }
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self openConversation:trimmed];
+        });
+        return;
+    }
+    if (!self.pageReady || self.webView == nil) {
+        // Page still loading (or an error page is showing): keep it pending and
+        // deliver it from didFinishNavigation.
+        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+        [defaults setObject:trimmed forKey:MOOS_PUSH_PENDING_CONVERSATION_KEY];
+        [defaults synchronize];
+        return;
+    }
+    [self.webView evaluateJavaScript:[self openConversationScriptForId:trimmed] completionHandler:nil];
+}
+
+- (void)deliverPendingConversationIfAny {
+    if (self.webView == nil) {
+        return;
+    }
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSString *pending = [defaults stringForKey:MOOS_PUSH_PENDING_CONVERSATION_KEY];
+    if (pending.length == 0) {
+        return;
+    }
+    [defaults removeObjectForKey:MOOS_PUSH_PENDING_CONVERSATION_KEY];
+    [defaults synchronize];
+    [self.webView evaluateJavaScript:[self openConversationScriptForId:pending] completionHandler:nil];
+}
+
 #pragma mark - Script messages (JS bridge)
 
 - (void)userContentController:(WKUserContentController *)userContentController
@@ -1486,6 +1932,12 @@ static NSString *const kMoosBarTitleDefault = @"Moss Desk 客服";
             [UIPasteboard generalPasteboard].string = text;
             [self showToast:@"已复制"];
         }
+    } else if ([action isEqualToString:@"pushStart"]) {
+        [self handlePushStartWithBody:body];
+    } else if ([action isEqualToString:@"pushStop"]) {
+        [self handlePushStop];
+    } else if ([action isEqualToString:@"pushForegroundNotify"]) {
+        [self handlePushForegroundNotifyWithBody:body];
     }
 }
 

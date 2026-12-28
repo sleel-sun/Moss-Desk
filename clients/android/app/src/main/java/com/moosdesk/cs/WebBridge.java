@@ -129,4 +129,49 @@ public final class WebBridge {
             }
         });
     }
+
+    // ------------------------------------------------------------------ 消息推送（PUSH_CONTRACT §8）
+
+    /** 开启后台推送：configJson = {serverUrl, token, deviceKey, deviceId, latestSeq, enabled}。 */
+    @JavascriptInterface
+    public void startPush(final String configJson) {
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                activity.startPushFromBridge(configJson);
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public void stopPush() {
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                activity.stopPushFromBridge();
+            }
+        });
+    }
+
+    /** 页面内即时本地通知（重载/未连上 SSE 时的兜底），与推送服务共用通知派生规则。 */
+    @JavascriptInterface
+    public void pushNotify(final String title, final String body, final String conversationId) {
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                activity.pushNotifyFromBridge(title, body, conversationId);
+            }
+        });
+    }
+
+    /** 页面可见状态：active + 当前查看的会话（前台抑制判断）。 */
+    @JavascriptInterface
+    public void setPushUiState(final boolean active, final String viewingConversationId) {
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                activity.setPushUiStateFromBridge(active, viewingConversationId);
+            }
+        });
+    }
 }

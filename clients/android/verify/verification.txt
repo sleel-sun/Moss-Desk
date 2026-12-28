@@ -1,11 +1,11 @@
 # Moss Desk 客服 Android 构建与静态验证记录
-生成时间: 2026-12-28 23:38:17 CST
+生成时间: 2026-12-29 00:30:42 CST
 
 ## 1. 产物
--rwx------ 1 fn-deepseek-harness fn-deepseek-harness 166450 Dec 28 23:37 ../../public/downloads/moos-desk-android.apk
-6154b6b8baa79b5082417f92b246d0cea7dd6ec4b3617ec73ca841d821c64cdc  ../../public/downloads/moos-desk-android.apk
-6154b6b8baa79b5082417f92b246d0cea7dd6ec4b3617ec73ca841d821c64cdc  build/moos-desk-android.apk
-166450
+-rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness 174642 Dec 29 00:26 ../../public/downloads/moos-desk-android.apk
+d1cf5ba6c9a63b44857022276117656adc3fee46a6ed72f9b27dad4d64e55a9e  ../../public/downloads/moos-desk-android.apk
+d1cf5ba6c9a63b44857022276117656adc3fee46a6ed72f9b27dad4d64e55a9e  build/moos-desk-android.apk
+174642
 
 ## 2. aapt2 dump badging（节选）
 package: name='com.moosdesk.cs' versionCode='1' versionName='1.0.0' platformBuildVersionName='14' platformBuildVersionCode='34' compileSdkVersion='34' compileSdkVersionCodename='14'
@@ -14,20 +14,21 @@ targetSdkVersion:'35'
 uses-permission: name='android.permission.INTERNET'
 uses-permission: name='android.permission.ACCESS_NETWORK_STATE'
 uses-permission: name='android.permission.POST_NOTIFICATIONS'
+uses-permission: name='android.permission.FOREGROUND_SERVICE'
+uses-permission: name='android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
 uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'
 uses-permission: name='android.permission.CAMERA'
 uses-permission: name='android.permission.RECORD_AUDIO'
 application-label:'Moss Desk 客服'
-application: label='Moss Desk 客服' icon='res/mipmap-anydpi-v26/ic_launcher.xml'
 launchable-activity: name='com.moosdesk.cs.MainActivity'  label='' icon=''
-locales: '--_--'
-densities: '160' '240' '320' '480' '640' '65534'
 
 ## 3. aapt2 dump permissions
 package: com.moosdesk.cs
 uses-permission: name='android.permission.INTERNET'
 uses-permission: name='android.permission.ACCESS_NETWORK_STATE'
 uses-permission: name='android.permission.POST_NOTIFICATIONS'
+uses-permission: name='android.permission.FOREGROUND_SERVICE'
+uses-permission: name='android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
 uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'
 uses-permission: name='android.permission.CAMERA'
 uses-permission: name='android.permission.RECORD_AUDIO'
@@ -36,76 +37,62 @@ uses-permission: name='android.permission.RECORD_AUDIO'
 /vol1/@appshare/fn-deepseek-harness/pcr532-build/android-build/sdk/build-tools/34.0.0/apksigner: line 97: exec: java: not found
 
 ## 5. APK 内容（unzip -l 摘要）
-     4852  1980-01-01 08:00   AndroidManifest.xml
-      484  1980-01-01 08:00   res/drawable/bg_banner.xml
-      648  1980-01-01 08:00   res/drawable/bg_btn_primary.xml
-      776  1980-01-01 08:00   res/drawable/bg_btn_secondary.xml
-      612  1980-01-01 08:00   res/drawable/bg_card.xml
-      796  1980-01-01 08:00   res/drawable/bg_handle.xml
-      828  1980-01-01 08:00   res/drawable/bg_input.xml
-     1456  1980-01-01 08:00   res/drawable/ic_gear.xml
-      648  1980-01-01 08:00   res/drawable/ic_stat_leaf.xml
-      536  1980-01-01 08:00   res/drawable/splash_window.xml
-     2527  1980-01-01 08:00   res/mipmap-mdpi-v4/ic_launcher.png
-     2558  1980-01-01 08:00   res/mipmap-mdpi-v4/ic_launcher_foreground.png
-     2861  1980-01-01 08:00   res/mipmap-mdpi-v4/ic_launcher_round.png
-     4222  1980-01-01 08:00   res/mipmap-hdpi-v4/ic_launcher.png
-     4107  1980-01-01 08:00   res/mipmap-hdpi-v4/ic_launcher_foreground.png
-     4661  1980-01-01 08:00   res/mipmap-hdpi-v4/ic_launcher_round.png
-     5907  1980-01-01 08:00   res/mipmap-xhdpi-v4/ic_launcher.png
-     5486  1980-01-01 08:00   res/mipmap-xhdpi-v4/ic_launcher_foreground.png
-     6313  1980-01-01 08:00   res/mipmap-xhdpi-v4/ic_launcher_round.png
-     9030  1980-01-01 08:00   res/mipmap-xxhdpi-v4/ic_launcher.png
-     8326  1980-01-01 08:00   res/mipmap-xxhdpi-v4/ic_launcher_foreground.png
-     9577  1980-01-01 08:00   res/mipmap-xxhdpi-v4/ic_launcher_round.png
-    12081  1980-01-01 08:00   res/mipmap-xxxhdpi-v4/ic_launcher.png
     11371  1980-01-01 08:00   res/mipmap-xxxhdpi-v4/ic_launcher_foreground.png
     12919  1980-01-01 08:00   res/mipmap-xxxhdpi-v4/ic_launcher_round.png
       548  1980-01-01 08:00   res/mipmap-anydpi-v26/ic_launcher.xml
       548  1980-01-01 08:00   res/mipmap-anydpi-v26/ic_launcher_round.xml
      4600  1980-01-01 08:00   resources.arsc
       122  1980-01-01 08:00   assets/config.properties
-    89672  1980-01-01 08:00   classes.dex
+   106768  1980-01-01 08:00   classes.dex
      3321  1980-01-01 08:00   META-INF/ANDROIDD.SF
      1317  1980-01-01 08:00   META-INF/ANDROIDD.RSA
      3194  1980-01-01 08:00   META-INF/MANIFEST.MF
 ---------                     -------
-   216904                     33 files
+   234872                     33 files
 
 ## 6. classes.dex 统计
-string_ids_size     : 1245
-method_ids_size     : 659
-class_defs_size     : 49
+string_ids_size     : 1470
+type_ids_size       : 218
+method_ids_size     : 797
+class_defs_size     : 59
+6
+(上行=dex 中 Push* 类数量)
+  Class descriptor  : 'Lcom/moosdesk/cs/PushProtocol$Event;'
+  Class descriptor  : 'Lcom/moosdesk/cs/PushProtocol$SseParser;'
+  Class descriptor  : 'Lcom/moosdesk/cs/PushProtocol;'
+  Class descriptor  : 'Lcom/moosdesk/cs/PushService$1;'
+  Class descriptor  : 'Lcom/moosdesk/cs/PushService;'
+  Class descriptor  : 'Lcom/moosdesk/cs/PushStore;'
+  Class descriptor  : 'Lcom/moosdesk/cs/WebBridge$10;'
+  Class descriptor  : 'Lcom/moosdesk/cs/WebBridge$1;'
 
-## 7. 构建环境
-openjdk version "17.0.21.1" 2026-11-17
-OpenJDK Runtime Environment Temurin-17.0.21.1+2 (build 17.0.21.1+2)
-/vol1/@appshare/fn-deepseek-harness/pcr532-build/android-build/sdk/build-tools:
+## 7. Manifest 推送声明（aapt2 dump xmltree 节选）
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.permission.FOREGROUND_SERVICE" (Raw: "android.permission.FOREGROUND_SERVICE")
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" (Raw: "android.permission.FOREGROUND_SERVICE_SPECIAL_USE")
+            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=true
+            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)=".PushService" (Raw: ".PushService")
+            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
+            A: http://schemas.android.com/apk/res/android:foregroundServiceType(0x01010599)=0x40000000
+                A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" (Raw: "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE")
+                A: http://schemas.android.com/apk/res/android:value(0x01010024)="moss-desk-message-push" (Raw: "moss-desk-message-push")
+            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
+
+## 8. 推送协议单测（纯 JVM）
+PushProtocolTest: 80 passed, 0 failed
+
+## 9. 构建环境
+JAVA_HOME=/vol1/@appshare/fn-deepseek-harness/pcr532-build/android-build/jdk17 (bash 环境默认无 java)
 34.0.0
-
-/vol1/@appshare/fn-deepseek-harness/pcr532-build/android-build/sdk/platforms:
 android-34
-keytool cert:
-Owner: CN=PCR532, OU=Dev, O=PCR532, L=NA, ST=NA, C=CN
-Valid from: Wed Nov 25 00:01:04 CST 2026 until: Sun Apr 12 00:01:04 CST 2054
-	 SHA256: 55:06:32:5A:A4:37:61:E1:1F:D2:8D:C3:F9:E1:E4:D0:73:AC:37:77:F9:A2:72:B5:7E:31:79:6F:D8:1D:8D:31
 
-## 8. 模拟器安装/运行证据（uiautomator 层级；ATD 镜像无 SystemUI/无 IME/无 KVM，截图全黑，已删除不保留）
-- adb install -r 成功: Success
-- 首次启动进入 SettingsActivity「欢迎使用 Moss Desk 客服」；ui_settings.xml 为首次启动页面层级；ui_settings2.xml 为点击右侧齿轮把手后再次进入的层级
-- 顶栏文字「服务器设置」+ 输入框原文 https://moos.rust.eu.org + 按钮「保存并应用」「取消」
-- 右侧齿轮(1022,257) → SettingsActivity（topResumedActivity 核实）
-- 长按页面顶部左侧 (300,100) 900ms → SettingsActivity
-- KEYCODE_MENU → SettingsActivity；KEYCODE_BACK 关闭返回 MainActivity
-- 点击「保存并应用」→ 返回 MainActivity；logcat 无 FATAL EXCEPTION
-- 主界面 ui_main.xml：唯一可见 Android 控件为 WebView（全屏网页），齿轮把手与进度条叠加其上
-openjdk version "17.0.21.1" 2026-11-17
-## 4b. apksigner verify（补充：JDK 在 PATH 中）
-Exception in thread "main" java.io.FileNotFoundException: public/downloads/moos-desk-android.apk (No such file or directory)
-	at java.base/java.io.RandomAccessFile.open0(Native Method)
-	at java.base/java.io.RandomAccessFile.open(RandomAccessFile.java:344)
-	at java.base/java.io.RandomAccessFile.<init>(RandomAccessFile.java:259)
-	at java.base/java.io.RandomAccessFile.<init>(RandomAccessFile.java:213)
-	at com.android.apksig.ApkVerifier.verify(ApkVerifier.java:158)
-	at com.android.apksigner.ApkSignerTool.verify(ApkSignerTool.java:587)
-	at com.android.apksigner.ApkSignerTool.main(ApkSignerTool.java:95)
+## 10. 模拟器冒烟（待补：见下）
+
+## 10. 模拟器冒烟（aosp_atd android-34 x86_64，AVD pcr532_avd，软件 TCG 模拟，无 KVM，系统负载高）
+- adb install -r public/downloads/moos-desk-android.apk: Success
+- dumpsys package com.moosdesk.cs: versionCode=1 versionName=1.0.0 minSdk=24 targetSdk=35；FOREGROUND_SERVICE / FOREGROUND_SERVICE_SPECIAL_USE / INTERNET / ACCESS_NETWORK_STATE granted=true；POST_NOTIFICATIONS/CAMERA/RECORD_AUDIO granted=false（运行时权限，待用户授权）
+- 冷启动带深链: am start -W -n com.moosdesk.cs/.MainActivity --es conversation_id conv-test-123 → topResumedActivity=com.moosdesk.cs/.MainActivity（无崩溃，logcat 无 FATAL EXCEPTION；WebView sandboxed 进程正常拉起）
+- 热启动再次投递深链: am start -n com.moosdesk.cs/.MainActivity --es conversation_id conv-second-456 → 系统提示 "intent has been delivered to currently running top-most instance"（singleTask → onNewIntent 路径），topResumedActivity 不变，无崩溃
+- 通知通道已创建（dumpsys notification --noredact）：mId='moss_push' 消息推送服务 mImportance=2(LOW)、mId='moss_downloads' 下载与文件 mImportance=2(LOW)、mId='moss_messages' 新消息提醒 mImportance=4(HIGH)
+- 服务未导出验证: am start-foreground-service -n com.moosdesk.cs/.PushService → "Error: Requires permission not exported from uid 10109"（::exported=false 生效，外部进程无法拉起推送服务）
+- 未验证（环境所限）: ① PushService 端到端（需 Web 端登录 + 服务端 /api/client/push/* + SSE 长连接；模拟器无 KVM 且系统 ANR 弹窗，无法跑完整登录流程）；② 通知栏弹出与点击深链（ATD 镜像无 SystemUI）；③ Android 14+ 真机上的 specialUse 前台服务运行时行为（已通过 Manifest/xmltree/安装后权限 granted 静态核对）。协议解析与决策逻辑由 verify/PushProtocolTest.java 的 80 条断言覆盖。

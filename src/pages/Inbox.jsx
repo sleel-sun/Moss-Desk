@@ -23,6 +23,16 @@ const FILTERS = [
 const SENTIMENT_LABEL = { positive: '情绪积极', neutral: '情绪平稳', attention: '需要关注' };
 const PRIORITY_LABEL = { low: '低', normal: '普通', high: '高', urgent: '紧急' };
 
+/** 推送深链：`/?c=<conversationId>`（原生通知点击 / 外部链接）。 */
+function readDeepLinkConversation() {
+  try {
+    const params = new URLSearchParams(window.location.search || '');
+    return String(params.get('c') || '').trim();
+  } catch {
+    return '';
+  }
+}
+
 const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 const MAX_ATTACHMENTS = 6;
 const ALLOWED_ATTACHMENT_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'pdf', 'txt', 'csv', 'zip'];
@@ -310,6 +320,8 @@ export default function Inbox({ boot, setBoot, currentUser, upsertConversation }
   );
 
   const [selectedId, setSelectedId] = useState(() => {
+    const deepLink = readDeepLinkConversation();
+    if (deepLink) return deepLink;
     const pending = peekPending('conversation');
     if (pending) return pending;
     if (typeof window === 'undefined' || window.innerWidth <= 860) return null;
@@ -409,17 +421,60 @@ export default function Inbox({ boot, setBoot, currentUser, upsertConversation }
   const relatedArticles = useMemo(() => pickArticles(articles, selected), [articles, selected]);
 
   // ---- deep links inside the app ------------------------------------------
+  // `/?c=<id>`：挂载时打开对应会话，并把参数从地址栏去掉（保留其他查询参数）。
+  useEffect(() => {
+    const deepLink = readDeepLinkConversation();
+    if (!deepLink) return;
+    setFilter('all');
+    setSearch('');
+    setSiteFilter('all');
+    setSelectedId(deepLink);
+    clearPending('conversation');
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('c');
+      window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+      // 同步路由里的 search（RouterProvider 仅监听 popstate）。
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    } catch { /* ignore */ }
+  }, []);
+
   useEffect(() => {
     clearPending('conversation');
     const onOpen = (e) => {
       setFilter('all');
       setSearch('');
       setSiteFilter('all');
-      setSelectedId(e.detail.id);
+      const id = e?.detail?.id || e?.detail?.conversationId || '';
+      if (!id) return;
+      clearPending('conversation');
+      setSelectedId(id);
     };
     window.addEventListener('moss:open-conversation', onOpen);
     return () => window.removeEventListener('moss:open-conversation', onOpen);
   }, []);
+
+  // ---- report what the agent is looking at (native push dedupe/UI state) ---
+  useEffect(() => {
+    const announce = () => {
+      try {
+        window.dispatchEvent(new CustomEvent('moss:viewing', {
+          detail: {
+            conversationId: selectedId || null,
+            visible: document.visibilityState === 'visible',
+          },
+        }));
+      } catch { /* ignore */ }
+    };
+    announce();
+    document.addEventListener('visibilitychange', announce);
+    return () => {
+      document.removeEventListener('visibilitychange', announce);
+      try {
+        window.dispatchEvent(new CustomEvent('moss:viewing', { detail: { conversationId: null } }));
+      } catch { /* ignore */ }
+    };
+  }, [selectedId]);
 
   // ---- visitor typing over SSE ---------------------------------------------
   useEffect(() => {

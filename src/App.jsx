@@ -19,7 +19,48 @@ import CheckoutPage from './pages/Checkout.jsx';
 import DownloadPage from './pages/Download.jsx';
 import { LoginPage, RegisterPage, InvitePage } from './pages/Auth.jsx';
 import { OnboardingPage } from './pages/Onboarding.jsx';
+import ClientPushBridge from './components/ClientPushBridge.jsx';
 import './styles/app-shell.css';
+
+/**
+ * 访客消息的本地通知内容（与服务器推送摘要同规则：折叠空白、截断 140 字）。
+ * 返回 null 表示这条 SSE message 不是访客发的（如客服回复），不需要前台兜底。
+ */
+function visitorNoticePayload(payload = {}) {
+  const message = payload?.message || payload?.conversation?.lastMessage || null;
+  if (!message || message.author_type !== 'visitor') return null;
+  const conversation = payload?.conversation || null;
+  const conversationId = payload?.conversationId
+    || payload?.conversation_id
+    || conversation?.id
+    || message?.conversationId
+    || message?.conversation_id
+    || '';
+  const rawText = String(message.body || '').replace(/\s+/g, ' ').trim();
+  const attachments = Array.isArray(message?.meta?.attachments) ? message.meta.attachments : [];
+  const count = attachments.length;
+  let body = '';
+  if (!rawText && count > 0) {
+    const allImages = attachments.every((a) => {
+      if (!a) return false;
+      if (a.kind) return a.kind === 'image';
+      return /^image\//i.test(String(a.mime || a.type || ''));
+    });
+    body = allImages ? '[图片]' : `[附件] ${count} 个文件`;
+  } else if (rawText) {
+    body = count > 0 ? `${rawText}（附 ${count} 个附件）` : rawText;
+  } else {
+    body = '收到一条新消息';
+  }
+  if (body.length > 140) body = `${body.slice(0, 139)}…`;
+  const visitorName = String(conversation?.contact?.name || message?.author_name || '访客').trim() || '访客';
+  return {
+    conversationId: String(conversationId || ''),
+    messageId: String(message.id || ''),
+    title: `新消息 · ${visitorName}`,
+    body,
+  };
+}
 
 const PAGE_META = {
   '/': { key: 'inbox', label: '收件箱' },
@@ -138,6 +179,8 @@ function Sidebar({ page, search, unreadCount, user, tenant, tenants, role, siteK
     if (loggingOut) return;
     setLoggingOut(true);
     setMenuOpen(false);
+    // 原生推送桥接监听该事件：吊销设备 token + 停止原生推送，再退出登录。
+    try { window.dispatchEvent(new CustomEvent('moss:logout')); } catch { /* ignore */ }
     try {
       await api('/api/auth/logout', { method: 'POST' });
     } catch {
@@ -415,9 +458,21 @@ function AdminApp({ path }) {
   useEffect(() => {
     if (!hasBoot) return undefined;
     return subscribeEvents({
-      message: ({ conversation }) => upsertConversation(conversation),
+      message: (payload = {}) => {
+        const { conversation } = payload;
+        upsertConversation(conversation);
+        // 访客新消息：交给原生推送桥接做前台兜底通知（仅原生壳内生效）。
+        const notice = visitorNoticePayload(payload);
+        if (notice) {
+          try { window.dispatchEvent(new CustomEvent('moss:visitor-message', { detail: notice })); } catch { /* ignore */ }
+        }
+      },
       'conversation.updated': ({ conversation }) => upsertConversation(conversation),
       reset: () => { load(); },
+      'push.test': (payload = {}) => {
+        // 服务端 push.test 事件：原生壳内前台兜底（桌面浏览器由桥接忽略）。
+        try { window.dispatchEvent(new CustomEvent('moss:push-test', { detail: payload?.event || payload || {} })); } catch { /* ignore */ }
+      },
       'settings.updated': ({ section, value }) => {
         setBoot((prev) => {
           if (!prev) return prev;
@@ -535,6 +590,10 @@ function AdminApp({ path }) {
       </main>
       <ToastHost />
       <ConfirmHost />
+      <ClientPushBridge
+        tenantId={tenantId}
+        userId={auth.user?.id || auth.member?.userId || currentUser?.userId || ''}
+      />
     </div>
   );
 }

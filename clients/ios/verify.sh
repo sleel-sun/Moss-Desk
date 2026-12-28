@@ -99,7 +99,7 @@ if minos != "15.0":
     sys.exit("[verify] FAIL: minos=%s (expected 15.0)" % minos)
 
 # --- linked frameworks (substitute for otool -L, which is not installed here) -----------
-for want in ("UIKit.framework", "WebKit.framework", "Foundation.framework"):
+for want in ("UIKit.framework", "WebKit.framework", "Foundation.framework", "UserNotifications.framework"):
     if not any(want in d for d in dylibs):
         sys.exit("[verify] FAIL: %s not linked (dylibs=%s)" % (want, dylibs))
 print("[verify] ok   linked dylibs (%d): %s" % (len(dylibs), ", ".join(
@@ -204,6 +204,28 @@ for needle in (b"__MOOS_DESK_NATIVE__", b"moosApp", b"saveBase64", b"moos.rust.e
     if needle not in blob:
         sys.exit("[verify] FAIL: binary does not contain %r (bridge JS / default URL not embedded?)" % needle)
 print("[verify] ok   embedded bridge JS + default server URL present in binary")
+
+# --- MOSS PUSH v1 (APNs + local fallback bridge actions / deep link) ----------------------
+push_needles = [
+    b"pushStart",                       # JS bridge action
+    b"pushStop",                        # JS bridge action
+    b"pushForegroundNotify",            # JS bridge action (local fallback)
+    b"__mossNativePushState",           # state callback
+    b"mossOpenConversation",            # deep link
+    b"__mossPendingConversation",       # deep link fallback
+    b"moosPushConfig",                  # NSUserDefaults key: push config
+    b"moosPushPendingConversation",     # NSUserDefaults key: pending conversation
+    b"/api/client/push/apns-token",     # APNs token upload endpoint
+    b"Authorization",                   # bearer header
+    b"Bearer ",                         # bearer prefix
+]
+missing_push = [n.decode() for n in push_needles if n not in blob]
+if missing_push:
+    sys.exit("[verify] FAIL: binary missing push markers: %s" % ", ".join(missing_push))
+apns_env = "sandbox"
+if b"production" in blob and b"sandbox" not in blob:
+    apns_env = "production"
+print("[verify] ok   MOSS PUSH v1 bridge actions / deep link / APNs upload present (apns env hint: %s)" % apns_env)
 
 # --- ad-hoc code signature (ldid) ---------------------------------------------------------
 # ldid -S appends a 0xFA DE 0C C0 (CSMAGIC_EMBEDDED_SIGNATURE) SuperBlob; without it the

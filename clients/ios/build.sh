@@ -63,12 +63,23 @@ SOURCES=(
 )
 
 FRAMEWORKS=(
-  UIKit WebKit Foundation PhotosUI UniformTypeIdentifiers CoreGraphics QuartzCore
+  UIKit WebKit Foundation PhotosUI UniformTypeIdentifiers CoreGraphics QuartzCore UserNotifications
 )
 FRAMEWORK_FLAGS=()
 for framework in "${FRAMEWORKS[@]}"; do
   FRAMEWORK_FLAGS+=(-framework "$framework")
 done
+
+# Push environment baked into the binary (MOSS PUSH v1): the APNs token upload
+# reports "sandbox" by default; set MOOS_APNS_PRODUCTION=1 for a build signed
+# with a production (App Store / Ad Hoc distribution) provisioning profile.
+APNS_ENV="sandbox"
+EXTRA_CFLAGS=()
+if [ "${MOOS_APNS_PRODUCTION:-0}" = "1" ]; then
+  EXTRA_CFLAGS+=(-DMOOS_APNS_PRODUCTION=1)
+  APNS_ENV="production"
+fi
+log "apns env    : $APNS_ENV (MOOS_APNS_PRODUCTION=${MOOS_APNS_PRODUCTION:-0})"
 
 log "compiling ${#SOURCES[@]} translation units -> $APP_BUNDLE/$APP_NAME"
 "$TC_BIN/clang-ios" \
@@ -79,6 +90,7 @@ log "compiling ${#SOURCES[@]} translation units -> $APP_BUNDLE/$APP_NAME"
   -arch "$ARCH" \
   -I "$SCRIPT_DIR/src" \
   -I "$GENERATED_DIR" \
+  ${EXTRA_CFLAGS[@]+"${EXTRA_CFLAGS[@]}"} \
   "${FRAMEWORK_FLAGS[@]}" \
   "${SOURCES[@]}" \
   -o "$APP_BUNDLE/$APP_NAME"
@@ -166,4 +178,5 @@ log "  binary : $(du -h "$APP_BUNDLE/$APP_NAME" | cut -f1 | tr -d ' ')  ($(file 
   echo "IPA_SIZE_BYTES=$SIZE_BYTES"
   echo "IPA_SHA256=$SHA256"
   echo "APP_BINARY=$APP_BUNDLE/$APP_NAME"
+  echo "APNS_ENV=$APNS_ENV"
 } > "$BUILD_DIR/build-summary.env"

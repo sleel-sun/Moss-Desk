@@ -5,6 +5,7 @@ import { formatNumber } from '../lib/format.js';
 import { useRouter } from '../lib/router.jsx';
 import Icon from '../components/Icon.jsx';
 import { Avatar, Modal, Toggle } from '../components/ui.jsx';
+import MobilePushSettings from '../components/MobilePushSettings.jsx';
 import '../styles/settings-integrations.css';
 import '../styles/settings-websites.css';
 
@@ -660,6 +661,8 @@ export default function Settings({ boot, setBoot, reload }) {
     });
     if (!ok) return;
     setBusy('logout');
+    // 原生推送桥接监听该事件：吊销设备 token + 停止原生推送。
+    try { window.dispatchEvent(new CustomEvent('moss:logout')); } catch { /* ignore */ }
     try {
       await api('/api/auth/logout', { method: 'POST' });
       window.location.assign('/login');
@@ -1431,6 +1434,8 @@ export default function Settings({ boot, setBoot, reload }) {
                   <span className="set-hint"><Icon name="info" size={13} /> 开关保存在服务端；邮件摘要需在「邮件」中配置 SMTP 后才会实际送出。</span>
                 </div>
               </section>
+
+              <MobilePushSettings />
 
               <section className="card set-card set-account">
                 <div className="set-card__head">

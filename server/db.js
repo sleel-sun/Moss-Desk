@@ -119,11 +119,46 @@ CREATE TABLE IF NOT EXISTS ai_events (
   model TEXT, ok INTEGER DEFAULT 0, error TEXT, latency_ms INTEGER DEFAULT 0, created_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS push_devices (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  device_key TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  device_name TEXT NOT NULL DEFAULT '',
+  app_version TEXT NOT NULL DEFAULT '',
+  token_hash TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  apns_token TEXT NOT NULL DEFAULT '',
+  apns_env TEXT NOT NULL DEFAULT 'sandbox',
+  last_seen_at TEXT,
+  last_stream_at TEXT,
+  last_error TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  revoked_at TEXT,
+  UNIQUE (tenant_id, user_id, device_key)
+);
+CREATE TABLE IF NOT EXISTS push_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id TEXT NOT NULL,
+  user_id TEXT,
+  actor_user_id TEXT,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  conversation_id TEXT,
+  message_id TEXT,
+  data TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(tenant_id, conversation_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_conversations_last ON conversations(tenant_id, last_message_at);
 CREATE INDEX IF NOT EXISTS idx_contacts_tenant ON contacts(tenant_id, last_seen_at);
 CREATE INDEX IF NOT EXISTS idx_orders_tenant ON orders(tenant_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_outbox_tenant ON email_outbox(tenant_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_push_events_tenant_seq ON push_events(tenant_id, seq);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_websites_key ON websites(key);
 `;
 
@@ -131,6 +166,7 @@ const ALL_TABLES = [
   'meta', 'tenants', 'users', 'tenant_members', 'sessions', 'auth_tokens',
   'websites', 'contacts', 'conversations', 'messages', 'attachments', 'articles', 'automations',
   'canned', 'stats', 'settings', 'orders', 'email_outbox', 'ai_events',
+  'push_devices', 'push_events',
 ];
 
 function dataDir() {
@@ -369,7 +405,8 @@ export function resetTenantContent(db, tenantId) {
   if (tenantId === DEMO_TENANT_ID) {
     db.exec('BEGIN');
     try {
-      for (const table of ['websites', 'contacts', 'conversations', 'messages', 'attachments', 'articles', 'automations', 'canned', 'stats', 'settings', 'orders', 'email_outbox', 'tenant_members', 'ai_events']) {
+      // push_devices is kept on purpose: device tokens survive a content reset.
+      for (const table of ['websites', 'contacts', 'conversations', 'messages', 'attachments', 'articles', 'automations', 'canned', 'stats', 'settings', 'orders', 'email_outbox', 'tenant_members', 'ai_events', 'push_events']) {
         db.prepare(`DELETE FROM ${table} WHERE tenant_id=?`).run(tenantId);
       }
       // Keep the demo login account bound to a fresh tm_lin membership row.
@@ -383,7 +420,8 @@ export function resetTenantContent(db, tenantId) {
   }
   db.exec('BEGIN');
   try {
-    for (const table of ['websites', 'contacts', 'conversations', 'messages', 'attachments', 'articles', 'automations', 'canned', 'stats', 'settings', 'orders', 'email_outbox', 'ai_events']) {
+    // push_devices is kept on purpose: device tokens survive a content reset.
+    for (const table of ['websites', 'contacts', 'conversations', 'messages', 'attachments', 'articles', 'automations', 'canned', 'stats', 'settings', 'orders', 'email_outbox', 'ai_events', 'push_events']) {
       db.prepare(`DELETE FROM ${table} WHERE tenant_id=?`).run(tenantId);
     }
     const tenant = db.prepare('SELECT * FROM tenants WHERE id=?').get(tenantId);

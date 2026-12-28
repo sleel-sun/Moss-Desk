@@ -61,6 +61,10 @@ import java.util.List;
 public class MainActivity extends Activity implements ShellRoot.OnTitleLongPressListener {
     public static final String VERSION_NAME = "1.0.0";
     public static final int VERSION_CODE = 1;
+    /** 通知/冷启动 Intent：要打开的会话 id（推送通知点击）；页面就绪后转交 JS。 */
+    public static final String EXTRA_CONVERSATION_ID = "conversation_id";
+    /** 应用是否处于前台（onResume/onPause 维护）；PushService 前台抑制用。 */
+    public static volatile boolean isForeground;
 
     private static final String TAG = "MossDesk";
     private static final String STATE_KEY = "moss_url";
@@ -86,6 +90,8 @@ public class MainActivity extends Activity implements ShellRoot.OnTitleLongPress
     private String currentUrl = "";
     private String pageOrigin;
     private boolean pageError;
+    private boolean pageReady;
+    private String pendingConversationId;
     private boolean settingsLaunched;
     private boolean firstRunLaunch;
     private boolean fullscreen;
@@ -116,6 +122,7 @@ public class MainActivity extends Activity implements ShellRoot.OnTitleLongPress
         setupWebView();
         registerDownloadReceiver();
         loadPage(currentUrl);
+        handleConversationIntent(getIntent());
         maybeShowSettingsHint();
         if (ServerConfig.isFirstRun(this)) {
             root.postDelayed(new Runnable() {
@@ -130,6 +137,7 @@ public class MainActivity extends Activity implements ShellRoot.OnTitleLongPress
     @Override
     protected void onResume() {
         super.onResume();
+        isForeground = true;
         if (webView != null) {
             webView.onResume();
         }
@@ -140,6 +148,7 @@ public class MainActivity extends Activity implements ShellRoot.OnTitleLongPress
 
     @Override
     protected void onPause() {
+        isForeground = false;
         if (webView != null) {
             webView.onPause();
         }
@@ -147,7 +156,16 @@ public class MainActivity extends Activity implements ShellRoot.OnTitleLongPress
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleConversationIntent(intent);
+    }
+
+    @Override
     protected void onDestroy() {
+        isForeground = false;
+        pageReady = false;
         if (downloadReceiver != null) {
             try {
                 unregisterReceiver(downloadReceiver);
@@ -322,6 +340,7 @@ public class MainActivity extends Activity implements ShellRoot.OnTitleLongPress
 
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                pageReady = false;
                 if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
                     pageOrigin = originOf(url);
                     pageError = false;
@@ -340,6 +359,8 @@ public class MainActivity extends Activity implements ShellRoot.OnTitleLongPress
                     return;
                 }
                 view.evaluateJavascript(ShellScript.js(), null);
+                pageReady = true;
+                deliverPendingConversation();
             }
 
             @Override
@@ -492,6 +513,7 @@ public class MainActivity extends Activity implements ShellRoot.OnTitleLongPress
 
     private void showErrorPage(String title, String detail) {
         pageError = true;
+        pageReady = false;
         pageOrigin = null;
         progress.setVisibility(View.GONE);
         String html = ErrorPage.html(title == null ? "页面打不开" : title,
@@ -528,6 +550,104 @@ public class MainActivity extends Activity implements ShellRoot.OnTitleLongPress
             return false;
         }
         return pageOrigin.equals(originOf(page));
+    }
+
+    // ------------------------------------------------------------------ push: conversation deep link
+
+    /** 通知点击（冷启动 / onNewIntent）：取出 conversation_id，页面就绪后交给 JS。 */
+    private void handleConversationIntent(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        String id;
+        try {
+            id = intent.getStringExtra(EXTRA_CONVERSATION_ID);
+        } catch (Exception e) {
+            id = null;
+        }
+        if (id == null || id.trim().isEmpty()) {
+            return;
+        }
+        try {
+            intent.removeExtra(EXTRA_CONVERSATION_ID);
+        } catch (Exception ignored) {
+        }
+        pendingConversationId = PushProtocol.sanitizeConversationId(id);
+        deliverPendingConversation();
+    }
+
+    /**
+     * 页面已加载（ShellScript 已注入）后把待打开的会话交给 Web：
+     * 有 window.mossOpenConversation(id) 就调用它，否则写 window.__mossPendingConversation = id。
+     */
+    private void deliverPendingConversation() {
+        if (pendingConversationId == null || pendingConversationId.isEmpty()) {
+            return;
+        }
+        if (webView == null || !pageReady || pageError) {
+            return;
+        }
+        String id = pendingConversationId;
+        pendingConversationId = null;
+        String js = "(function(id){try{if(typeof window.mossOpenConversation==='function')"
+                + "window.mossOpenConversation(id);"
+                + "else window.__mossPendingConversation=id;}catch(e){}})("
+                + JSONObject.quote(id) + ");";
+        try {
+            webView.evaluateJavascript(js, null);
+        } catch (Exception e) {
+            pendingConversationId = id;
+        }
+    }
+
+    // ------------------------------------------------------------------ push: JS bridge entry points
+
+    /** JS 桥 startPush(configJson)：校验并保存配置，启动推送前台服务，必要时请求通知权限。 */
+    public void startPushFromBridge(String configJson) {
+        if (!isTrustedCaller()) {
+            return;
+        }
+        if (!PushStore.applyConfig(this, configJson, pageOrigin)) {
+            return;
+        }
+        Notifications.ensureChannels(this);
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Notifications.PERMISSION_POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            // 先启动服务（无权限时服务不弹通知、不推进游标），同时请求授权；授权后重连补发
+            PushService.start(this);
+            requestNotificationPermission();
+            return;
+        }
+        PushService.start(this);
+    }
+
+    /** JS 桥 stopPush()：停止服务并清除推送配置（保留 deviceKey）。 */
+    public void stopPushFromBridge() {
+        if (!isTrustedCaller()) {
+            return;
+        }
+        PushStore.clearConfig(this);
+        PushService.stop(this);
+    }
+
+    /** JS 桥 pushNotify(title, body, conversationId)：页面内即时本地通知（Web 前台兜底）。 */
+    public void pushNotifyFromBridge(String title, String body, String conversationId) {
+        if (!isTrustedCaller()) {
+            return;
+        }
+        try {
+            Notifications.showPushMessage(this, title, body, conversationId);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** JS 桥 setPushUiState(active, viewingConversationId)：记录前台 Web 状态，供推送服务去重。 */
+    public void setPushUiStateFromBridge(boolean active, String viewingConversationId) {
+        if (!isTrustedCaller()) {
+            return;
+        }
+        PushStore.setUiState(this, active, viewingConversationId);
     }
 
     // ------------------------------------------------------------------ settings entry
@@ -848,6 +968,10 @@ public class MainActivity extends Activity implements ShellRoot.OnTitleLongPress
             }
             case REQ_PERM_NOTIF:
                 Notifications.markAsked(this);
+                if (granted && PushStore.hasConfig(this)) {
+                    // 权限刚授予：让推送服务立即重连，服务端按 since 回放期间未弹出的消息
+                    PushService.reconnect(this);
+                }
                 break;
             default:
                 break;

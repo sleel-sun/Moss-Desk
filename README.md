@@ -1,6 +1,6 @@
 # Moss Desk · 客服工作台
 
-一个可运行的类 Crisp 客服系统：**共享收件箱 + 联系人 + 知识库 + 自动化 + 数据洞察 + 多网站访客聊天组件 + 品牌演示商城**，并补齐了**真实登录鉴权、多租户、附件上传、SMTP 外部邮件、Stripe 支付接入与外部大模型调用**，同时提供 **Android APK / iOS IPA 客服客户端**（原生 WebView 壳 + 原生文件上传/下载/服务器地址设置）。
+一个可运行的类 Crisp 客服系统：**共享收件箱 + 联系人 + 知识库 + 自动化 + 数据洞察 + 多网站访客聊天组件 + 品牌演示商城**，并补齐了**真实登录鉴权、多租户、附件上传、SMTP 外部邮件、Stripe 支付接入与外部大模型调用**，同时提供 **Android APK / iOS IPA 客服客户端**（原生 WebView 壳 + 原生文件上传/下载/服务器地址设置 + 自建消息推送）。
 
 界面语言为简体中文，视觉沿用苔绿 / 奶油纸感 / 珊瑚橙的编辑设计体系；示例内容以虚构咖啡品牌「野径咖啡 Wildway Coffee」呈现，正式工作区可完全替换为自己的品牌与网站。
 
@@ -123,12 +123,12 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 
 ## 移动客户端（Android APK / iOS IPA）
 
-两个客户端都是**原生 WebView / WKWebView 壳**：登录、会话、知识库、快捷回复、实时消息仍由本服务端提供，网页端更新后客户端无需重新发版；壳只补齐手机上网页做不到的部分——可配置服务器地址、拍照/相册/文件选择、附件与 blob 导出下载、系统通知、加载失败重试页。
+两个客户端都是**原生 WebView / WKWebView 壳**：登录、会话、知识库、快捷回复、实时消息仍由本服务端提供，网页端更新后客户端无需重新发版；壳只补齐手机上网页做不到的部分——可配置服务器地址、拍照/相册/文件选择、附件与 blob 导出下载、系统通知、加载失败重试页，以及基于服务端 SSE 长连接 / APNs 的消息推送。
 
 | 项目 | Android | iOS |
 | --- | --- | --- |
-| 安装包 | `public/downloads/moos-desk-android.apk` · 166,450 B | `public/downloads/MoosDesk-iOS-unsigned.ipa` · 130,611 B |
-| SHA-256 | `6154b6b8baa79b5082417f92b246d0cea7dd6ec4b3617ec73ca841d821c64cdc` | `050913370b3143a1a992feb9fa40c8af166eb2300970b9d42c03453b79b8655c` |
+| 安装包 | `public/downloads/moos-desk-android.apk` · 174,642 B | `public/downloads/MoosDesk-iOS-unsigned.ipa` · 140,275 B |
+| SHA-256 | `d1cf5ba6c9a63b44857022276117656adc3fee46a6ed72f9b27dad4d64e55a9e` | `6d5c04807cfec997c876f4e77b22fb896dc689afc10f9aa62cb3be60fda1f455` |
 | 包名 / 版本 | `com.moosdesk.cs` · 1.0.0 (1) | `com.moosdesk.cs` · 1.0.0 (1)，显示名「客服工作台」 |
 | 系统要求 | Android 7.0+（minSdk 24 / targetSdk 35） | iOS 15.0+，arm64，iPhone + iPad |
 | 签名与分发 | debug keystore（`CN=PCR532`，v1 文件 + v2/v3），可直接安装 | ad-hoc 签名的**未签名 IPA**，需 AltStore / Sideloadly / 爱思助手 / TrollStore 等自签后安装 |
@@ -140,7 +140,14 @@ npm start                       # 启动服务，默认 http://127.0.0.1:4310
 - **文件与拍照上传**：网页里的 `input[type=file]` 由原生接管（Android 相机/相册/文件选择，iOS 相机 + `PHPicker` 相册 + 文件），回复时可直接挑图或选附件。
 - **下载与导出**：对话附件、访客上传文件、数据洞察 CSV 与 blob 下载由原生落盘（Android 进系统「下载/MossDesk」，iOS 进「文件」/系统分享）；APK 链接可下载并拉起系统安装器。
 - **通知与错误恢复**：页面内 `Notification` 走原生通知渠道（Android）；加载失败显示原生错误页，可一键重试或改服务器地址。
+- **消息推送（MOSS PUSH v1，自建、不依赖 FCM）**：访客新消息由服务端写入 `push_events`（保留 7 天、每租户上限 500 条）。Android 客户端登录后由 `PushService` 前台服务建立 `GET /api/client/push/stream` SSE 长连接（`?since=` / `Last-Event-ID` 断点续传 + 去重，2→30s 退避重连），前台且正在查看该会话时不打扰，后台或其他会话弹系统通知，点击通知经 `conversation_id` 深链直达会话。iOS 客户端由 `pushStart` / `pushStop` 接收 Web 注册，APNs token 经 `POST /api/client/push/apns-token` 上报，服务端配置 APNs 后走 APNs 后台推送；未配置 APNs 时只在前台通过 Web 桥接做兜底通知。登录态变化（登出、切工作区、换账号）会先 `stopPush` 并注销旧设备 token。契约细节见 [`docs/PUSH_CONTRACT.md`](docs/PUSH_CONTRACT.md)。
 - **安全范围**：原生桥只对配置的同源页面开放；不引入网页端以外的账号体系，登录态仍是服务端 Cookie。
+
+**消息推送管理**
+
+- 工作台 **设置 → 常规设置 → 移动客户端推送**：查看已绑定设备（平台、名称、版本、最近在线、APNs 状态、当前设备标记），逐台启停推送、移除设备、刷新列表或发送测试通知；最多绑定 20 台设备。
+- 服务端 APNs 配置：`MOSS_APNS_KEY`（PEM 内容，支持 `\n` 转义）或 `MOSS_APNS_KEY_PATH`，加上 `MOSS_APNS_KEY_ID`、`MOSS_APNS_TEAM_ID`（可选 `MOSS_APNS_BUNDLE_ID`、`MOSS_APNS_HOST_SANDBOX` / `MOSS_APNS_HOST_PRODUCTION`）。三项齐备时 `apnsConfigured=true`，缺任一项不影响 Android、Web 与设置页使用。`deploy/serve.sh` 不读取 `.env`，需在启动命令前传入环境变量，例如 `MOSS_APNS_KEY_PATH=/path/AuthKey.p8 MOSS_APNS_KEY_ID=... MOSS_APNS_TEAM_ID=... deploy/serve.sh restart`。
+- iOS 若要真正接收 APNs，需要用带推送权限的 Apple 开发者签名重签并重新打包（当前未签名 IPA 的 ad-hoc 签名不含 APNs 权限）；真实设备推送在交付时未验证，见「已知边界」。
 
 **安装说明**
 
@@ -221,12 +228,13 @@ cd clients/ios && ./build.sh
 │  ├─ App.jsx                  路由、应用壳、全局状态与 SSE
 │  ├─ pages/                   Inbox / Contacts / KnowledgeBase / Automations / Analytics / Settings / Download
 │  │                           + Login / Register / Invite / Site / WidgetPreview / Checkout / Embed
-│  ├─ components/              Icon、UI 基础件、Logo、Avatar、ChatWidget
-│  ├─ lib/                     api、router、format、toast/confirm、deeplink
-│  └─ styles/                  base、layout、inbox、pages-*、site-landing、chat-widget、widget-preview、checkout、auth、download
+│  ├─ components/              Icon、UI 基础件、Logo、Avatar、ChatWidget、ClientPushBridge、MobilePushSettings
+│  ├─ lib/                     api、router、format、toast/confirm、deeplink、clientPush
+│  └─ styles/                  base、layout、inbox、pages-*、site-landing、chat-widget、widget-preview、checkout、auth、download、mobile-push
 ├─ server/
 │  ├─ index.js                 原生 http API、SSE、静态资源、公开接口、支付/邮件/AI 路由
 │  ├─ db.js                    node:sqlite 建表、迁移、种子写入、租户重置
+│  ├─ push.js                  消息推送：设备注册、事件存储、SSE 流、APNs（ES256 JWT + HTTP/2）
 │  ├─ seed.js                  演示租户的对话/联系人/知识库/自动化/统计等数据
 │  ├─ auth.js                  密码哈希、会话、邀请、租户成员
 │  ├─ ai.js                    本地规则 + OpenAI / Anthropic 调用、提示词、调用日志
@@ -242,7 +250,8 @@ cd clients/ios && ./build.sh
 ├─ clients/
 │  ├─ android/                 Android 原生壳源码（WebView + Java）、build.sh、verify 记录
 │  └─ ios/                     iOS WKWebView 壳源码（Objective-C）、build.sh、verify 记录
-└─ docs/screenshots/           交付截图
+├─ docs/screenshots/           交付截图
+└─ docs/PUSH_CONTRACT.md       消息推送契约（MOSS PUSH v1）
 ```
 
 - **前端**：React 19 + Vite 7，无 UI 框架、无 Tailwind；手写设计系统（CSS 变量、统一字体、暖纸色与深苔绿配色）。图标为内联 SVG 组件。
@@ -302,6 +311,13 @@ cd clients/ios && ./build.sh
 | GET | `/api/email/outbox` | 发件记录 |
 | POST | `/api/email/inbound/:token` | 入站邮件 webhook（无需登录，凭 token） |
 | POST | `/api/reset` | 重置当前租户内容 |
+| GET | `/api/client/push/status` | 推送状态：`apnsConfigured` 与当前用户已绑定设备列表 |
+| GET / POST | `/api/client/push/devices` | 已绑定设备列表 / 注册新设备（新注册返回设备 token 明文，仅此一次） |
+| PATCH / DELETE | `/api/client/push/devices/:deviceKey` | 启停某台设备的推送（`{ enabled }`）/ 移除设备 |
+| POST | `/api/client/push/test` | 生成一条测试推送事件（`push.test` 经 SSE 供原生壳前台兜底） |
+| POST | `/api/client/push/unregister` | 注销当前设备（需设备 token） |
+
+> 设备 token 接口（请求头 `Authorization: Bearer <deviceToken>`）：`GET /api/client/push/stream`（SSE 事件流，支持 `?since=<seq>` 与 `Last-Event-ID` 续传）、`GET /api/client/push/pending?since=<seq>&limit=<n>`（分页补拉）、`POST /api/client/push/apns-token`（上报或更新 APNs token）。设备 token 可随时经设置页移除作废；服务端只保存其 SHA-256 哈希。
 
 ### 公开接口（访客组件 / 收银台 / 嵌入）
 
@@ -347,7 +363,9 @@ cd clients/ios && ./build.sh
 - **支付**：购物袋下单 → 收银台 → 沙箱支付成功 → 订单状态/金额/成功页/确认邮件；Stripe 签名 webhook 与同步接口经过本地测试。
 - **后台回归**：收件箱 AI/快捷回复/内部备注/新建对话/状态更新；联系人搜索、筛选、新建、编辑、发起对话；知识库搜索、分类、草稿、发布；自动化启停与模板新建；数据洞察范围切换/图表/CSV；设置各页签保存与组件联动。
 - **移动端**：390×844 下登录、注册、官网、收件箱、联系人、知识库、自动化、数据洞察、设置各页签、收银台、邀请页均无横向溢出；移动端收件箱线程/返回、设置弹窗正常。
-- **客户端下载页与入口**：`/download` 两张安装卡由 `/api/public/clients` 实时填充（版本 1.0.0、163 KB / 128 KB、SHA-256、2026-12-28）；Playwright 触发两次真实下载，文件名/字节数/SHA-256 与接口一致，`curl -I` 确认 `Content-Disposition: attachment`、`application/vnd.android.package-archive` / `application/octet-stream` 与正确的 `Content-Length`；复制 SHA-256 按钮成功（toast「已复制 SHA-256 校验值」）；顶栏与登录页锚点（`/download#android`、`/download#ios`）滚动后卡片位于 65px 顶栏下方（top≈83）；登录页客户端条、工作台侧栏「下载客户端」、设置页头「下载手机客户端」——在空库临时实例上登录演示账号后逐一点击验证；390×844 无横向溢出；控制台/页面错误为 0。
+- **客户端下载页与入口**：`/download` 两张安装卡由 `/api/public/clients` 实时填充（版本 1.0.0、174,642 B / 140,275 B、SHA-256、2026-12-29）；Playwright 触发两次真实下载，文件名/字节数/SHA-256 与接口一致，`curl -I` 确认 `Content-Disposition: attachment`、`application/vnd.android.package-archive` / `application/octet-stream` 与正确的 `Content-Length`；复制 SHA-256 按钮成功（toast「已复制 SHA-256 校验值」）；顶栏与登录页锚点（`/download#android`、`/download#ios`）滚动后卡片位于 65px 顶栏下方（top≈83）；登录页客户端条、工作台侧栏「下载客户端」、设置页头「下载手机客户端」——在空库临时实例上登录演示账号后逐一点击验证；390×844 无横向溢出；控制台/页面错误为 0。
+- **消息推送（后端）**：`node server/tests/push.test.mjs` 52/52 通过——3 个临时端口实例 + 本机 HTTP/2 APNs mock，覆盖设备注册/轮换/上限 20 台/启停/移除/注销、设备 token 鉴权与 401/403、SSE 实时推送/`since` 回放/`Last-Event-ID` 续传/15s ping/断开清理、跨用户与 actor 过滤、访客消息摘要与 140 字截断、保留期与 500 条上限、`pending` 分页、租户重置保留设备但清事件、APNs JWT 验签与 payload/410 清 token/500 记错且不阻塞访客响应、设备 token 不落明文。原有回归 `api` 79/79、`multisite` 79/79、`billing` 32/32、`uploads` 21/21、`mailer` 16/16、`ai` 28/28 全部通过。4310 正式服务重启后 `/api/client/push/status` 未登录返回 401，`/api/public/clients` 实时反映新包大小与 SHA-256。
+- **消息推送（Web 与客户端壳）**：Playwright 探针 99 项通过、0 控制台/页面错误——桌面端设置页空态/设备列表/启停/发送测试/移除确认、390px 无横向溢出；Android 壳（模拟 `window.MossNative`）与 iOS 壳（模拟 `webkit.messageHandlers.moosApp`）内注册、token 轮换、`pushNotify` / `pushForegroundNotify` 前台兜底与同消息去重、`?c=` 深链与查看中会话豁免、`moss:logout` 注销并停止推送、`moss:push-refresh` 同步启停均符合契约；`/tmp/push-probe/probe.cjs` 可重复运行。Android `PushProtocolTest` 80 条断言通过、`build.sh` 可复现构建（APK 174,642 B）；iOS `verify.sh` 全项通过（IPA 140,275 B）。
 - **Android 客户端**：`aapt2 dump badging` 确认包名 `com.moosdesk.cs`、label「Moss Desk 客服」、versionName 1.0.0 / versionCode 1、minSdk 24 / targetSdk 35、launchable `com.moosdesk.cs.MainActivity`；`apksigner verify` 通过（v2/v3）；在 `aosp_atd` x86_64 android-34 模拟器上 `adb install -r` 成功、启动后首次进入欢迎/服务器配置页，右侧齿轮、长按顶部左侧 0.9s、菜单键、返回键与「保存并应用」均按预期工作，`logcat` 无 `FATAL EXCEPTION`（证据为 `clients/android/verify/` 下的 uiautomator 层级与日志；该 ATD 镜像无 SystemUI，截图全黑未保留）。
 - **iOS 客户端**：本机为 Linux、无 Xcode/`simctl`，只做静态校验——`file`/`lipo` 确认可执行为 arm64 iOS Mach-O（minos 15.0）、`plutil`/`zipinfo` 确认 Info.plist 字段与 13 个图标入包、`ldid -e` 返回 0（ad-hoc 签名）；**未在真机/模拟器运行**，安装后交互待在 Mac/真机上回归。
 - **外网入口**：2026-12-28 复验 <https://moos.rust.eu.org/> 可访问——首页、`/login`、`/site/support`、`/embed.js`、`/api/health` 均返回 200，`http://` 自动 301 到 `https://`；经外网域名登录后，后台返回的嵌入代码为 `https://moos.rust.eu.org/embed.js`。
@@ -364,9 +382,9 @@ cd clients/ios && ./build.sh
 - **附件与文件**：仅图片与 PDF，单文件 8 MB、单条消息 6 个；文件存在本机磁盘，未接对象存储；未做病毒扫描。
 - **生产化欠缺**：没有邮箱验证、找回密码、限流、验证码、审计日志、细粒度权限模型（角色字段用于展示与团队管理，未做按钮级 RBAC）、多实例部署与备份策略；当前定位是完整可用的本地产品与可扩展底座。
 - **数据本地化**：所有数据保存在 `server/data/`，不会自动向外部同步；外部 AI/SMTP/Stripe 调用只发送完成该次请求所需的内容。
-- **客户端无推送**：Android 端没有接入 FCM/厂商推送，iOS 端未签名而无 APNs 权限；`Notification` 只在页面存活时由网页 JS 触发，App 被系统杀死或长时间后台后需打开 App 才会经 SSE 刷新新消息。
-- **iOS 客户端未实机验证**：仅在 Linux 上完成编译/链接/plist/签名静态校验；下载上传、相册调用、分享与内网 HTTP 等运行时行为需在真机或 Mac 模拟器上复验。IPA 为 ad-hoc 未签名包，**不能直接安装，也不面向 App Store 分发**（纯 WebView 壳需满足苹果 4.2 最低功能要求）。
-- **Android 客户端为 debug 签名**：适合内部分发与直接安装，不适合上架；同包名升级需同签名，复合签名/上架需自行换 release keystore 重签。仅在无 SystemUI 的 ATD 模拟器验证过安装/启动/设置页，真机界面与通知/相机权限行为待实机回归；系统 WebView 过旧（< Chrome 90）可能异常。
+- **推送为自建方案，不含 FCM / 厂商通道**：Android 靠前台服务（低优先级常驻通知）维持 SSE 长连接，省电策略或国产 ROM 后台限制可能打断连接，需关闭电池优化并将 App 加入后台白名单；App 进程被杀后不再收到通知，重新打开时由 SSE / `pending` 补拉（事件保留 7 天、每租户最多 500 条）。iOS 走 APNs：服务端需配置 `MOSS_APNS_KEY(_PATH)` + `MOSS_APNS_KEY_ID` + `MOSS_APNS_TEAM_ID`，且客户端需用带 APNs 权限的签名重签（当前未签名 IPA 的 ad-hoc 签名不含此权限），否则只能在前台由 Web 桥接兜底通知。推送端到端在本次交付中以协议单测、APNs 本机 mock、Web/壳模拟与模拟器安装冒烟验证，**真实 APNs 下发与真机后台通知未实测**，首次真机联调时需按上述配置复验。
+- **iOS 客户端未实机验证**：仅在 Linux 上完成编译/链接/plist/签名静态校验与 `verify.sh`；下载上传、相册调用、分享、内网 HTTP 与 APNs 推送等运行时行为需在真机或 Mac 模拟器上复验。IPA 为 ad-hoc 未签名包，**不能直接安装，也不面向 App Store 分发**（纯 WebView 壳需满足苹果 4.2 最低功能要求）。
+- **Android 客户端为 debug 签名**：适合内部分发与直接安装，不适合上架；同包名升级需同签名，复合签名/上架需自行换 release keystore 重签。仅在无 SystemUI 的 ATD 模拟器验证过安装/启动/设置页/深链 intent 与通道创建，真机界面与通知/相机权限、`specialUse` 前台服务保活行为待实机回归；系统 WebView 过旧（< Chrome 90）可能异常。
 - **客户端文件与更新**：blob 下载走内存缓冲（Android 单文件上限 160 MB，iOS 受内存限制，超大导出可能失败）；无内建更新检查，新版本需从 `/download` 重新下载安装；iOS 不支持多标签/深链；客户端默认站点为 `https://moos.rust.eu.org`，自托管需在壳内改地址（或重新构建覆盖默认值）。
 
 ## 截图
@@ -381,3 +399,4 @@ cd clients/ios && ./build.sh
 | ![商城](docs/screenshots/site.png) | ![组件预览](docs/screenshots/widget.png) |
 | ![收银台](docs/screenshots/checkout.png) | ![移动端收件箱](docs/screenshots/mobile-inbox.png) |
 | ![客户端下载](docs/screenshots/download.png) | ![移动端客户端下载](docs/screenshots/mobile-download.png) |
+| ![移动客户端推送](docs/screenshots/settings-push.png) | ![移动端推送设置](docs/screenshots/mobile-push.png) |
