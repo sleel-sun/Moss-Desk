@@ -6,8 +6,10 @@ import { useRouter } from '../lib/router.jsx';
 import Icon from '../components/Icon.jsx';
 import { Avatar, Modal, Toggle } from '../components/ui.jsx';
 import MobilePushSettings from '../components/MobilePushSettings.jsx';
+import ProductManager from '../components/ProductManager.jsx';
 import '../styles/settings-integrations.css';
 import '../styles/settings-websites.css';
+import '../styles/settings-ypay.css';
 
 const TABS = [
   { key: 'general', label: '常规设置', hint: '工作区与通知', icon: 'building' },
@@ -15,7 +17,8 @@ const TABS = [
   { key: 'websites', label: '网站', hint: '多网站与嵌入', icon: 'globe' },
   { key: 'ai', label: 'AI 助手', hint: '模型与自动回复', icon: 'sparkles' },
   { key: 'email', label: '邮件', hint: 'SMTP 与入站', icon: 'mail' },
-  { key: 'billing', label: '支付', hint: 'Stripe 收款', icon: 'cart' },
+  { key: 'billing', label: '支付', hint: 'Ypay 收款', icon: 'cart' },
+  { key: 'products', label: '商品与价格', hint: '聊天发单商品', icon: 'tag' },
   { key: 'team', label: '团队成员', hint: '角色与在线状态', icon: 'users' },
   { key: 'canned', label: '快捷回复', hint: '常用话术库', icon: 'bolt' },
 ];
@@ -64,6 +67,7 @@ const EMPTY_OBJ = {};
 const EMPTY_TEAM = [];
 const EMPTY_CANNED = [];
 const EMAIL_PATTERN = /^\S+@\S+\.\S+$/;
+const YPAY_DEFAULT_GATEWAY = 'https://ypay.rust.eu.org';
 
 function providerLabel(value) {
   return AI_PROVIDERS.find((p) => p.value === value)?.label || value || '本地规则引擎';
@@ -143,8 +147,14 @@ function pickBilling(b) {
   return {
     enabled: b.enabled !== false,
     currency: b.currency || 'cny',
-    secretKeySet: b.secretKeySet === true,
-    webhookSecretSet: b.webhookSecretSet === true,
+    ypayPid: b.ypayPid || '',
+    ypayMerchantName: b.ypayMerchantName || '',
+    ypayGateway: b.ypayGateway || '',
+    ypayPrivateKeySet: b.ypayPrivateKeySet === true,
+    ypayPlatformPublicKey: b.ypayPlatformPublicKey || '',
+    ypayPlatformKeyFingerprint: b.ypayPlatformKeyFingerprint || '',
+    ypayConfigured: b.ypayConfigured === true,
+    mode: b.mode || 'unconfigured',
   };
 }
 
@@ -328,9 +338,9 @@ export default function Settings({ boot, setBoot, reload }) {
   const [emailPass, setEmailPass] = useState('');
   const [emailClear, setEmailClear] = useState(false);
   const [billingSecret, setBillingSecret] = useState('');
-  const [billingWebhook, setBillingWebhook] = useState('');
   const [billingClearSecret, setBillingClearSecret] = useState(false);
-  const [billingClearWebhook, setBillingClearWebhook] = useState(false);
+  const [billingClearPlatformKey, setBillingClearPlatformKey] = useState(false);
+  const [billingRefreshKey, setBillingRefreshKey] = useState(false);
   const [profileForm, setProfileForm] = useState({ name: '', email: '' });
   const [profileBusy, setProfileBusy] = useState(false);
   const [pwForm, setPwForm] = useState({ current: '', next: '', confirm: '' });
@@ -352,9 +362,9 @@ export default function Settings({ boot, setBoot, reload }) {
   useEffect(() => {
     setBillingForm(pickBilling(billing));
     setBillingSecret('');
-    setBillingWebhook('');
     setBillingClearSecret(false);
-    setBillingClearWebhook(false);
+    setBillingClearPlatformKey(false);
+    setBillingRefreshKey(false);
   }, [billing]);
   useEffect(() => {
     if (Array.isArray(boot.websites)) setWebList(sortWebsites(boot.websites));
@@ -397,7 +407,7 @@ export default function Settings({ boot, setBoot, reload }) {
   const origin = (typeof window !== 'undefined' && window.location.origin) || '';
   const inboundToken = email.inboundToken || '';
   const inboundUrl = inboundToken ? `${origin}/api/email/inbound/${inboundToken}` : '';
-  const stripeWebhookUrl = `${origin}/api/webhooks/stripe`;
+  const ypayWebhookUrl = `${origin}/api/webhooks/ypay`;
 
   const myMemberId = authMember.id || '';
   const myUserId = authUser.id || authMember.userId || currentUser.userId || '';
@@ -420,10 +430,11 @@ export default function Settings({ boot, setBoot, reload }) {
     : (email.enabled !== false && !!email.host && email.passSet === true);
   const emailFormReady = emailForm.enabled && !!emailForm.host.trim() && (emailForm.passSet || !!emailPass.trim()) && !emailClear;
 
-  const billingSecretSet = billing.secretKeySet === true;
-  const billingWebhookSet = billing.webhookSecretSet === true;
   const billingEnabled = billing.enabled !== false;
-  const billingSandbox = typeof billing.sandbox === 'boolean' ? billing.sandbox : !(billingSecretSet && billingEnabled);
+  const ypayConfigured = billing.ypayConfigured === true;
+  const ypayPlatformKeySet = Boolean(billing.ypayPlatformPublicKey);
+  const ypayReady = ypayConfigured && billingEnabled;
+  const billingModeLabel = !billingEnabled ? '已停用' : (ypayConfigured ? 'Ypay 收款' : '未配置');
 
   const onlineCount = team.filter(isOnlineMember).length;
   const invitedCount = team.filter((m) => m.status === 'invited').length;
@@ -457,9 +468,10 @@ export default function Settings({ boot, setBoot, reload }) {
 
   const billingDirty = useMemo(() => {
     const cur = pickBilling(billing);
-    const changed = ['enabled', 'currency'].some((k) => String(billingForm[k] ?? '') !== String(cur[k] ?? ''));
-    return changed || !!billingSecret.trim() || !!billingWebhook.trim() || billingClearSecret || billingClearWebhook;
-  }, [billingForm, billing, billingSecret, billingWebhook, billingClearSecret, billingClearWebhook]);
+    const changed = ['enabled', 'ypayPid', 'ypayMerchantName', 'ypayGateway']
+      .some((k) => String(billingForm[k] ?? '') !== String(cur[k] ?? ''));
+    return changed || !!billingSecret.trim() || billingClearSecret || billingClearPlatformKey || billingRefreshKey;
+  }, [billingForm, billing, billingSecret, billingClearSecret, billingClearPlatformKey, billingRefreshKey]);
 
   const inviteInfo = inviteResult ? describeInviteEmail(inviteResult.email, emailConfigured) : null;
 
@@ -855,37 +867,29 @@ export default function Settings({ boot, setBoot, reload }) {
   const saveBilling = async () => {
     const payload = {
       enabled: billingForm.enabled,
-      currency: 'cny',
+      ypayPid: billingForm.ypayPid.trim(),
+      ypayMerchantName: billingForm.ypayMerchantName.trim(),
+      ypayGateway: billingForm.ypayGateway.trim(),
     };
-    if (billingSecret.trim()) payload.secretKey = billingSecret.trim();
-    if (billingClearSecret) payload.clearSecretKey = true;
-    if (billingWebhook.trim()) payload.webhookSecret = billingWebhook.trim();
-    if (billingClearWebhook) payload.clearWebhookSecret = true;
+    if (billingSecret.trim()) payload.ypayPrivateKey = billingSecret.trim();
+    if (billingClearSecret) payload.clearYpayPrivateKey = true;
+    if (billingClearPlatformKey) payload.clearYpayPlatformKey = true;
+    if (billingRefreshKey) payload.refreshPlatformKey = true;
 
     setSaving('billing');
     try {
       const res = await api('/api/settings/billing', { method: 'PATCH', body: payload });
-      const prev = pickBilling(billing);
       const value = (res && res.value) || {};
-      const secretKeySet = 'secretKeySet' in value
-        ? value.secretKeySet === true
-        : (payload.secretKey ? true : payload.clearSecretKey ? false : prev.secretKeySet);
-      const webhookSecretSet = 'webhookSecretSet' in value
-        ? value.webhookSecretSet === true
-        : (payload.webhookSecret ? true : payload.clearWebhookSecret ? false : prev.webhookSecretSet);
-      applySection('billing', {
-        ...prev,
-        ...value,
-        enabled: value.enabled ?? payload.enabled,
-        currency: value.currency || 'cny',
-        secretKeySet,
-        webhookSecretSet,
-      });
+      applySection('billing', { ...billing, ...value });
       setBillingSecret('');
-      setBillingWebhook('');
       setBillingClearSecret(false);
-      setBillingClearWebhook(false);
-      toast('支付设置已保存');
+      setBillingClearPlatformKey(false);
+      setBillingRefreshKey(false);
+      if (res?.platformKeyWarning) {
+        toast(`收款设置已保存，但获取平台公钥失败：${res.platformKeyWarning}`, 'error');
+      } else {
+        toast('Ypay 收款设置已保存');
+      }
     } catch (err) {
       toast(err.message || '保存失败，请稍后再试', 'error');
     } finally {
@@ -898,15 +902,18 @@ export default function Settings({ boot, setBoot, reload }) {
     setBillingTesting(true);
     setBillingTest(null);
     try {
-      const res = await api('/api/integrations/stripe/test', { method: 'POST', body: {} });
+      const res = await api('/api/integrations/ypay/test', { method: 'POST', body: {} });
       setBillingTest({
         ok: true,
-        accountId: res?.accountId || '',
-        country: res?.country || '',
-        mode: res?.mode || '',
+        pid: res?.pid || '',
+        gateway: res?.gateway || '',
+        fetchedPlatformKey: Boolean(res?.fetchedPlatformKey),
+        platformKeyFingerprint: res?.platformKeyFingerprint || '',
+        probeMessage: res?.probeMessage || '',
       });
+      toast('Ypay 连接正常');
     } catch (err) {
-      setBillingTest({ ok: false, error: err.message || '测试失败，请检查 Stripe 配置' });
+      setBillingTest({ ok: false, error: err.message || '测试失败，请检查 Ypay 商户配置' });
     } finally {
       setBillingTesting(false);
     }
@@ -1295,12 +1302,13 @@ export default function Settings({ boot, setBoot, reload }) {
                 {t.key === 'team' && <span className="set-nav__num mono">{team.length}</span>}
                 {t.key === 'canned' && <span className="set-nav__num mono">{canned.length}</span>}
                 {t.key === 'websites' && <span className="set-nav__num mono">{webList.length}</span>}
+                {t.key === 'products' && <span className="set-nav__num mono">{(boot.products || []).length}</span>}
               </button>
             ))}
           </nav>
           <div className="set-nav__foot">
             <span className="set-nav__foot-mark"><Icon name="leaf" size={15} /></span>
-            <p>工作区与外观保存在本机数据库；AI Key、SMTP 密码与 Stripe 密钥加密保存，仅在测试或发信时访问外部服务。</p>
+            <p>工作区与外观保存在本机数据库；AI Key、SMTP 密码与 Ypay 商户私钥加密保存，仅在测试、发信或发起支付时访问外部服务。</p>
           </div>
         </aside>
 
@@ -2303,81 +2311,129 @@ export default function Settings({ boot, setBoot, reload }) {
               <section className="card set-card">
                 <div className="set-card__head">
                   <div>
-                    <span className="eyebrow">Billing · Stripe</span>
-                    <h3>在线收款（Stripe）</h3>
-                    <p>配置 Stripe 后，网站下单会创建 Stripe Checkout 会话；未配置时使用内置沙箱支付页完成演示下单。</p>
+                    <span className="eyebrow">Billing · Ypay</span>
+                    <h3>客服收款（Ypay）</h3>
+                    <p>配置 Ypay 商户后，客服可以在聊天窗口向客户发送商品订单；客户在 Ypay 收银台完成支付，结果会同步到聊天窗口与订单后台。</p>
                   </div>
                   <span className="set-card__mark"><Icon name="cart" size={18} /></span>
                 </div>
                 <div className="form-grid set-form">
                   <div className="field field--full set-branding-row">
                     <div>
-                      <span className="field__label">启用 Stripe 收款</span>
-                      <span className="field__hint">关闭后始终走沙箱支付；开启但未保存 Secret Key 时仍会回退沙箱。</span>
+                      <span className="field__label">启用 Ypay 在线收款</span>
+                      <span className="field__hint">关闭后无法在聊天窗口发送商品订单；已发出的订单仍会继续查询支付结果。</span>
                     </div>
                     <Toggle
                       checked={billingForm.enabled}
                       onChange={() => setBillingForm({ ...billingForm, enabled: !billingForm.enabled })}
-                      label="启用 Stripe 收款"
+                      label="启用 Ypay 在线收款"
                     />
                   </div>
-                  <div className="field">
-                    <span className="field__label">结算币种</span>
-                    <div className="set-currency" aria-readonly="true">
-                      <span className="set-currency__code mono">{String(billingForm.currency || 'cny').toUpperCase()}</span>
-                      <span className="set-currency__name">
-                        {String(billingForm.currency || 'cny').toLowerCase() === 'cny' ? '人民币（¥）' : '跟随服务端配置'}
-                      </span>
-                      <span className="tag tag--outline set-currency__lock"><Icon name="shield" size={11} /> 固定</span>
-                    </div>
-                    <span className="field__hint">订单与 Stripe Checkout 会话统一按 CNY（人民币）结算，币种由服务端固定，不可在此修改。</span>
-                  </div>
-                  <div className="field">
-                    <span className="field__label">当前模式</span>
+                  <div className="field field--full">
+                    <span className="field__label">当前收款状态</span>
                     <div className="set-mode-row">
-                      <span className={`tag ${billingSandbox ? 'tag--outline' : 'tag--lime'}`}>
-                        <Icon name="shield" size={12} /> {billingSandbox ? '沙箱支付' : 'Stripe 收款'}
+                      <span className={`tag ${ypayReady ? 'tag--lime' : 'tag--outline'}`}>
+                        <Icon name="shield" size={12} /> {billingModeLabel}
                       </span>
                       <span className="set-hint">
-                        {billingSandbox ? '未配置密钥或未启用，下单走 /pay/ 沙箱页' : '已配置密钥，下单会跳转 Stripe Checkout'}
+                        {!billingEnabled
+                          ? '收款已停用，聊天窗口暂不能发送商品订单'
+                          : (ypayConfigured
+                            ? '商户号、私钥与平台公钥均已就绪，可发送在线支付订单'
+                            : '尚缺商户配置，请填写商户号与商户私钥并保存（平台公钥会自动获取）')}
                       </span>
                     </div>
                   </div>
-                  <div className="field">
-                    <span className="field__label">Stripe Secret Key <small>sk_... · 已保存时留空不修改</small></span>
+                  <label className="field">
+                    <span className="field__label">Ypay 商户号</span>
+                    <input
+                      className="input mono"
+                      type="text"
+                      value={billingForm.ypayPid}
+                      maxLength={40}
+                      autoComplete="off"
+                      spellCheck={false}
+                      onChange={(e) => setBillingForm({ ...billingForm, ypayPid: e.target.value })}
+                      placeholder="例如 2001"
+                    />
+                    <span className="field__hint">在 Ypay 商户后台获取的商户编号（PID）。</span>
+                  </label>
+                  <label className="field">
+                    <span className="field__label">商户显示名称 <small>可选</small></span>
+                    <input
+                      className="input"
+                      type="text"
+                      value={billingForm.ypayMerchantName}
+                      maxLength={80}
+                      onChange={(e) => setBillingForm({ ...billingForm, ypayMerchantName: e.target.value })}
+                      placeholder="例如：客服收款"
+                    />
+                    <span className="field__hint">仅用于后台识别，不会展示给客户。</span>
+                  </label>
+                  <label className="field field--full">
+                    <span className="field__label">Ypay 网关地址 <small>留空使用默认网关</small></span>
+                    <input
+                      className="input mono"
+                      type="url"
+                      value={billingForm.ypayGateway}
+                      maxLength={200}
+                      autoComplete="off"
+                      spellCheck={false}
+                      onChange={(e) => setBillingForm({ ...billingForm, ypayGateway: e.target.value })}
+                      placeholder={YPAY_DEFAULT_GATEWAY}
+                    />
+                    <span className="field__hint">如无特殊要求保持默认 <code className="mono">https://ypay.rust.eu.org</code> 即可。</span>
+                  </label>
+                  <div className="field field--full">
+                    <span className="field__label">Ypay 商户私钥 <small>PEM · 已保存时留空不修改</small></span>
                     <SecretInput
                       value={billingSecret}
                       onChange={(value) => { setBillingSecret(value); if (value) setBillingClearSecret(false); }}
-                      placeholder={billingForm.secretKeySet ? '已保存，留空不修改（sk_live_... / sk_test_...）' : 'sk_test_... 或 sk_live_...'}
-                      autoComplete="new-password"
+                      placeholder={billingForm.ypayPrivateKeySet ? '已保存，留空不修改（-----BEGIN PRIVATE KEY-----）' : '粘贴商户私钥 PEM（-----BEGIN PRIVATE KEY----- ...）'}
                     />
                     <SecretState
-                      set={billingForm.secretKeySet}
+                      set={billingForm.ypayPrivateKeySet}
                       clearing={billingClearSecret}
                       onClear={() => { setBillingClearSecret(true); setBillingSecret(''); }}
                       onCancelClear={() => setBillingClearSecret(false)}
-                      emptyText="尚未保存 Secret Key，将使用沙箱支付或环境变量"
-                      setLabel="已保存 Secret Key"
-                      clearLabel="清除 Secret Key"
+                      emptyText="尚未保存商户私钥，保存后会加密存储"
+                      setLabel="已保存商户私钥（加密存储）"
+                      clearLabel="清除商户私钥"
                     />
+                    <span className="field__hint">私钥仅保存在服务端并加密存储，用于给 Ypay 下单与查单请求签名；支持 PKCS#8 与 PKCS#1 格式。</span>
                   </div>
-                  <div className="field">
-                    <span className="field__label">Webhook 签名密钥 <small>whsec_... · 已保存时留空不修改</small></span>
-                    <SecretInput
-                      value={billingWebhook}
-                      onChange={(value) => { setBillingWebhook(value); if (value) setBillingClearWebhook(false); }}
-                      placeholder={billingForm.webhookSecretSet ? '已保存，留空不修改' : 'whsec_...'}
-                      autoComplete="new-password"
-                    />
-                    <SecretState
-                      set={billingForm.webhookSecretSet}
-                      clearing={billingClearWebhook}
-                      onClear={() => { setBillingClearWebhook(true); setBillingWebhook(''); }}
-                      onCancelClear={() => setBillingClearWebhook(false)}
-                      emptyText="尚未保存 Webhook 签名密钥；未配置时无法校验回调签名"
-                      setLabel="已保存 Webhook 密钥"
-                      clearLabel="清除 Webhook 密钥"
-                    />
+                  <div className="field field--full">
+                    <span className="field__label">Ypay 平台公钥 <small>用于验证回调签名</small></span>
+                    <div className="ypay-platform-key">
+                      <span className={`ypay-platform-key__state ${ypayPlatformKeySet && !billingClearPlatformKey ? 'is-set' : 'is-empty'}`}>
+                        <Icon name={ypayPlatformKeySet && !billingClearPlatformKey ? 'shield' : 'info'} size={14} />
+                        {billingClearPlatformKey
+                          ? '保存后将清除已保存的平台公钥'
+                          : (ypayPlatformKeySet
+                            ? <>已保存 · 指纹 <code className="mono">{billing.ypayPlatformKeyFingerprint || '—'}</code></>
+                            : '尚未保存；填写商户号与私钥后保存时会自动从 Ypay 网关获取')}
+                      </span>
+                      <div className="ypay-platform-key__actions">
+                        <button
+                          type="button"
+                          className="btn btn--outline btn--sm"
+                          onClick={() => { setBillingRefreshKey(true); setBillingClearPlatformKey(false); }}
+                          disabled={billingRefreshKey}
+                        >
+                          <Icon name="refresh" size={13} /> {billingRefreshKey ? '保存时将重新获取' : '重新获取平台公钥'}
+                        </button>
+                        {ypayPlatformKeySet && !billingClearPlatformKey ? (
+                          <button
+                            type="button"
+                            className="btn btn--ghost btn--sm"
+                            onClick={() => { setBillingClearPlatformKey(true); setBillingRefreshKey(false); }}
+                          >
+                            <Icon name="trash" size={13} /> 清除
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                    <span className="field__hint">保存后若缺少平台公钥，服务端会自动从网关拉取并保存；点击「重新获取平台公钥」会在保存时强制刷新。</span>
                   </div>
                 </div>
                 <div className="set-card__foot">
@@ -2389,16 +2445,16 @@ export default function Settings({ boot, setBoot, reload }) {
                       onClick={() => {
                         setBillingForm(pickBilling(billing));
                         setBillingSecret('');
-                        setBillingWebhook('');
                         setBillingClearSecret(false);
-                        setBillingClearWebhook(false);
+                        setBillingClearPlatformKey(false);
+                        setBillingRefreshKey(false);
                       }}
                       disabled={!billingDirty || saving === 'billing'}
                     >
                       放弃更改
                     </button>
                     <button type="button" className="btn btn--primary" onClick={saveBilling} disabled={!billingDirty || saving === 'billing'}>
-                      <Icon name="save" size={14} /> {saving === 'billing' ? '保存中…' : '保存支付设置'}
+                      <Icon name="save" size={14} /> {saving === 'billing' ? '保存中…' : '保存 Ypay 设置'}
                     </button>
                   </div>
                 </div>
@@ -2407,46 +2463,46 @@ export default function Settings({ boot, setBoot, reload }) {
               <section className="card set-card">
                 <div className="set-card__head">
                   <div>
-                    <span className="eyebrow">Webhook &amp; Test</span>
+                    <span className="eyebrow">Notify &amp; Test</span>
                     <h3>回调地址与连接测试</h3>
-                    <p>把下面的地址填到 Stripe Dashboard 的 Webhook 端点中，用于接收支付成功、退款等事件。</p>
+                    <p>将异步通知地址填到 Ypay 商户后台；支付完成后 Ypay 会回调这里，同时服务端在客户返回与轮询时主动查单，双重确认订单状态。</p>
                   </div>
                   <span className="set-card__mark"><Icon name="link" size={18} /></span>
                 </div>
                 <div className="set-linkbox">
                   <div className="set-linkbox__text">
-                    <span className="set-linkbox__label"><Icon name="link" size={13} /> Stripe Webhook URL（POST）</span>
-                    <code className="set-linkbox__value mono">{stripeWebhookUrl}</code>
+                    <span className="set-linkbox__label"><Icon name="link" size={13} /> Ypay 异步通知地址（notify_url · POST）</span>
+                    <code className="set-linkbox__value mono">{ypayWebhookUrl}</code>
                   </div>
-                  <button type="button" className="btn btn--outline btn--sm" onClick={() => copyText(stripeWebhookUrl, 'Webhook 地址已复制')}>
+                  <button type="button" className="btn btn--outline btn--sm" onClick={() => copyText(ypayWebhookUrl, '回调地址已复制')}>
                     <Icon name="copy" size={13} /> 复制地址
                   </button>
                 </div>
                 <p className="set-hint set-hint--block">
-                  <Icon name="info" size={13} /> 建议订阅的事件：checkout.session.completed、payment_intent.succeeded、charge.refunded 等；Webhook 签名密钥需与 Stripe Dashboard 中的端点一致。
+                  <Icon name="info" size={13} /> 回调与主动查单都会校验 Ypay 签名与金额；即使未配置异步通知，聊天窗口在客户支付后也会同步订单状态。
                 </p>
                 <div className="set-test__bar">
                   <div className="set-test__meta">
-                    <strong className="set-test__label">测试 Stripe 连接</strong>
-                    <span className="set-hint">使用已保存的 Secret Key 查询账号信息，不会创建扣款。</span>
+                    <strong className="set-test__label">测试 Ypay 连接</strong>
+                    <span className="set-hint">使用已保存的商户号与私钥向 Ypay 查单接口发送签名探测请求，不会创建订单或扣款。</span>
                   </div>
                   <button type="button" className="btn btn--outline" onClick={testBilling} disabled={billingTesting}>
-                    <Icon name="play" size={14} /> {billingTesting ? '测试中…' : '测试 Stripe 连接'}
+                    <Icon name="play" size={14} /> {billingTesting ? '测试中…' : '测试 Ypay 连接'}
                   </button>
                 </div>
                 {billingTest && (
                   <div className={`set-test ${billingTest.ok ? 'is-ok' : 'is-error'}`} role="status">
                     <div className="set-test__head">
                       <span className="set-test__dot" />
-                      <strong>{billingTest.ok ? 'Stripe 连接正常' : 'Stripe 连接失败'}</strong>
-                      {billingTest.ok && billingTest.mode ? (
-                        <span className="tag tag--lime">{billingTest.mode === 'live' ? '正式模式' : '沙箱模式'}</span>
-                      ) : null}
+                      <strong>{billingTest.ok ? 'Ypay 连接正常' : 'Ypay 连接失败'}</strong>
+                      {billingTest.ok && billingTest.fetchedPlatformKey ? <span className="tag tag--lime">已自动获取平台公钥</span> : null}
                     </div>
                     {billingTest.ok ? (
                       <p className="set-test__text">
-                        账号：<span className="mono">{billingTest.accountId || '—'}</span>
-                        {billingTest.country ? ` · 地区：${billingTest.country}` : ''}
+                        商户号：<span className="mono">{billingTest.pid || '—'}</span>
+                        {billingTest.gateway ? <> · 网关：<span className="mono">{billingTest.gateway}</span></> : null}
+                        {billingTest.platformKeyFingerprint ? <> · 平台公钥指纹：<span className="mono">{billingTest.platformKeyFingerprint}</span></> : null}
+                        {billingTest.probeMessage ? <> · 探测结果：{billingTest.probeMessage}</> : null}
                       </p>
                     ) : (
                       <p className="set-test__error">错误：{billingTest.error}</p>
@@ -2456,17 +2512,30 @@ export default function Settings({ boot, setBoot, reload }) {
                 <div className="set-inline-note set-inline-note--info set-billing-note">
                   <Icon name="info" size={15} />
                   <div>
-                    <strong>沙箱回退说明</strong>
+                    <strong>支付流程与商品配置</strong>
                     <p>
-                      未配置 Stripe Secret Key（或未启用）时，下单不会调用 Stripe，而是跳到站内沙箱支付页
-                      <code className="mono"> /pay/&lt;订单号&gt; </code>
-                      完成模拟付款。配置后的密钥优先关系：环境变量（<code className="mono">STRIPE_SECRET_KEY</code> / <code className="mono">STRIPE_WEBHOOK_SECRET</code>）优先于此处保存的设置。
+                      客服在聊天窗口点击「商品订单」选择已上架商品并发送，客户在聊天窗口或支付页通过 Ypay 收银台付款；支付成功后会实时回写聊天消息与后台订单记录。
+                      商品与单价请到「商品与价格」页签维护。
                     </p>
+                    <button type="button" className="btn btn--outline btn--sm ypay-goto-products" onClick={() => setTab('products')}>
+                      <Icon name="tag" size={13} /> 去配置商品与价格
+                    </button>
                   </div>
                 </div>
               </section>
             </>
           )}
+
+          {tab === 'products' && (
+            <ProductManager
+              products={Array.isArray(boot.products) ? boot.products : []}
+              websites={Array.isArray(boot.websites) ? boot.websites : []}
+              onChange={(products) => setBoot((prev) => ({ ...prev, products }))}
+              onGoBilling={() => setTab('billing')}
+              paymentReady={ypayReady}
+            />
+          )}
+
 
           {tab === 'team' && (
             <>
@@ -2763,8 +2832,8 @@ export default function Settings({ boot, setBoot, reload }) {
                             <button type="button" className="btn btn--primary btn--sm" onClick={() => copySiteSnippet(site)}>
                               <Icon name="copy" size={13} /> 复制嵌入代码
                             </button>
-                            <a className="btn btn--outline btn--sm" href={`/site/${site.key}`} target="_blank" rel="noreferrer">
-                              <Icon name="external" size={13} /> 打开预览
+                            <a className="btn btn--outline btn--sm" href={`/widget/${encodeURIComponent(site.key)}`} target="_blank" rel="noreferrer" title="打开该网站的聊天组件预览">
+                              <Icon name="external" size={13} /> 预览组件
                             </a>
                             <button type="button" className="btn btn--ghost btn--sm" onClick={() => copySiteEmbedLink(site)}>
                               <Icon name="link" size={13} /> 复制嵌入页链接

@@ -36,37 +36,82 @@ const STEPS = [
   },
 ];
 
-export default function WidgetPreview() {
+function extractSiteHost(domain) {
+  const raw = String(domain || '').split(/[,\s]+/).map((v) => v.trim()).find(Boolean) || '';
+  if (!raw) return '';
+  return raw.replace(/^https?:\/\//i, '').replace(/\/.*$/, '').replace(/^\*\./, '');
+}
+
+function siteHrefForHost(host) {
+  if (!host) return '';
+  const scheme = /^(localhost|127\.|\[::1\])/i.test(host) ? 'http' : 'https';
+  return `${scheme}://${host}`;
+}
+
+export default function WidgetPreview({ siteKey = '' }) {
+  const requestedKey = typeof siteKey === 'string' ? siteKey.trim() : '';
   const [boot, setBoot] = useState(null);
+  const [site, setSite] = useState(null);
+  const [siteError, setSiteError] = useState('');
   const [sessionKey, setSessionKey] = useState(0);
   const [copied, setCopied] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
 
   useEffect(() => {
     let alive = true;
+    const previewPath = requestedKey ? `/widget/${encodeURIComponent(requestedKey)}` : '/widget';
     api('/api/bootstrap')
       .then((data) => { if (alive) setBoot(data); })
       .catch((err) => {
         if (!alive) return;
-        // 独立预览页也需要登录态：会话失效时跳登录页（登录后回到 /widget），不静默渲染空数据。
+        // 独立预览页也需要登录态：会话失效时跳登录页（登录后回到原预览页），不静默渲染空数据。
         if (err?.status === 401) {
           setRedirecting(true);
-          window.location.assign('/login?next=%2Fwidget');
+          window.location.assign(`/login?next=${encodeURIComponent(previewPath)}`);
           return;
         }
         setBoot({ settings: {}, workspace: {}, team: [] });
       });
     return () => { alive = false; };
-  }, []);
+  }, [requestedKey]);
 
-  // 预览优先对齐默认网站（key 可能与租户 slug 不同）；旧数据没有 websites/isDefault 时回退租户 slug。
+  useEffect(() => {
+    if (!requestedKey) {
+      setSite(null);
+      setSiteError('');
+      return undefined;
+    }
+    let alive = true;
+    setSite(null);
+    setSiteError('');
+    fetch(`/api/public/site/${encodeURIComponent(requestedKey)}`, { credentials: 'same-origin' })
+      .then(async (res) => {
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          const err = new Error(data?.error || '站点不存在或已删除');
+          err.status = res.status;
+          throw err;
+        }
+        return data;
+      })
+      .then((data) => { if (alive) setSite(data); })
+      .catch((err) => {
+        if (!alive) return;
+        setSite(null);
+        setSiteError(err?.message || '无法加载站点配置');
+      });
+    return () => { alive = false; };
+  }, [requestedKey]);
+
+  // 指定网站时以该网站为准；/widget 仍优先对齐默认网站（key 可能与租户 slug 不同）。
   const tenantSlug = boot?.auth?.tenant?.slug || boot?.tenant?.slug || boot?.workspace?.slug || 'wildway';
   const websites = Array.isArray(boot?.websites) ? boot.websites : [];
   const defaultWebsite = websites.find((w) => w.isDefault);
-  const slug = defaultWebsite?.key || tenantSlug;
-  const isDemo = tenantSlug === 'wildway';
-  const workspace = { ...(boot?.workspace || {}) };
-  const tenantName = boot?.auth?.tenant?.name || workspace.name || '';
+  const slug = requestedKey || defaultWebsite?.key || tenantSlug;
+  const isDemo = site ? Boolean(site.demo) : tenantSlug === 'wildway';
+  const workspace = site ? { ...(site.workspace || {}) } : { ...(boot?.workspace || {}) };
+  const tenantName = site?.tenant?.name || boot?.auth?.tenant?.name || workspace.name || '';
+  const siteWidget = site?.settings?.widget || null;
   const fallback = isDemo ? FALLBACK : {
     ...FALLBACK,
     brandName: tenantName || slug,
@@ -75,13 +120,19 @@ export default function WidgetPreview() {
     introText: `${tenantName || slug} 的在线客服，通常 1 分钟内回复。`,
     quickReplies: [],
   };
-  const widget = { ...fallback, ...(boot?.settings?.widget || {}) };
+  const widget = { ...fallback, ...(siteWidget || (!requestedKey ? boot?.settings?.widget : null) || {}) };
   const brandName = isDemo
     ? (widget.brandName || tenantName || FALLBACK.brandName)
-    : (tenantName || widget.brandName || slug);
+    : (widget.brandName || tenantName || slug);
   const tokenKey = `moss.widget.preview.${slug}`;
-  const siteHref = `/site/${encodeURIComponent(slug)}`;
-  const siteHost = `${slug}.moss.chat`;
+  const siteHost = extractSiteHost(site?.website?.domain) || `${slug}.moss.chat`;
+  const concreteSiteHref = siteHrefForHost(extractSiteHost(site?.website?.domain));
+  const siteHref = requestedKey
+    ? (concreteSiteHref || (isDemo ? `/site/${encodeURIComponent(slug)}` : ''))
+    : `/site/${encodeURIComponent(slug)}`;
+  const settingsHref = requestedKey ? '/settings?tab=websites' : '/settings';
+  const siteLabel = site?.website?.name || brandName || slug;
+  const brandMark = Array.from(brandName || siteLabel || '客')[0] || '客';
 
   const resetSession = () => {
     try { window.localStorage.removeItem(tokenKey); } catch { /* ignore */ }
@@ -91,7 +142,8 @@ export default function WidgetPreview() {
 
   const copyLink = async () => {
     try {
-      await navigator.clipboard.writeText(`${window.location.origin}/widget`);
+      const previewPath = requestedKey ? `/widget/${encodeURIComponent(requestedKey)}` : '/widget';
+      await navigator.clipboard.writeText(`${window.location.origin}${previewPath}`);
       setCopied(true);
       toast('预览链接已复制');
       window.setTimeout(() => setCopied(false), 1800);
@@ -100,12 +152,23 @@ export default function WidgetPreview() {
     }
   };
 
-  if (redirecting) {
+  if (redirecting || (requestedKey && !site && !siteError)) {
     return (
       <div className="splash">
         <div className="splash__mark"><LogoMark size={52} /></div>
         <div className="splash__word">moss<span>.</span></div>
-        <div className="splash__hint">登录状态已失效，正在前往登录页…</div>
+        <div className="splash__hint">{redirecting ? '登录状态已失效，正在前往登录页…' : '正在加载站点预览…'}</div>
+      </div>
+    );
+  }
+
+  if (requestedKey && siteError) {
+    return (
+      <div className="splash">
+        <div className="splash__mark"><LogoMark size={52} /></div>
+        <div className="splash__word">moss<span>.</span></div>
+        <div className="splash__hint">无法打开站点预览：{siteError}</div>
+        <Link to="/settings?tab=websites" className="btn btn--outline btn--sm">返回网站设置</Link>
       </div>
     );
   }
@@ -123,11 +186,13 @@ export default function WidgetPreview() {
             <button type="button" className="wp-nav__link" onClick={copyLink}>
               <Icon name={copied ? 'check' : 'link'} size={14} /> {copied ? '已复制' : '复制预览链接'}
             </button>
-            <a className="wp-nav__link" href={siteHref} target="_blank" rel="noreferrer">
-              <Icon name="external" size={14} /> 打开网站
-            </a>
-            <Link to="/settings" className="btn btn--outline btn--sm">
-              <Icon name="sliders" size={14} /> 编辑组件设置
+            {siteHref && (
+              <a className="wp-nav__link" href={siteHref} target="_blank" rel="noreferrer">
+                <Icon name="external" size={14} /> 打开网站
+              </a>
+            )}
+            <Link to={settingsHref} className="btn btn--outline btn--sm">
+              <Icon name="sliders" size={14} /> {requestedKey ? '编辑网站与组件' : '编辑组件设置'}
             </Link>
           </div>
         </div>
@@ -135,7 +200,7 @@ export default function WidgetPreview() {
 
       <main className="wp-main">
         <div className="wp-head">
-          <span className="eyebrow">Live Chat Widget · 访客视角</span>
+          <span className="eyebrow">Live Chat Widget · {requestedKey ? `${siteLabel} · ` : ''}访客视角</span>
           <h1>你的聊天组件，<em>在真实对话里</em>。</h1>
           <p>
             这里使用的不是假数据：你发出的每一条消息都会真正进入收件箱，客服的每一条回复也会实时回到这个面板。
@@ -158,25 +223,49 @@ export default function WidgetPreview() {
                 <div className="wp-browser__fake" aria-hidden="true">
                   <div className="wp-browser__fake-nav">
                     <span className="wp-browser__fake-brand"><Icon name="leaf" size={15} /> {brandName}</span>
-                    <span>咖啡豆 · 冲煮 · 订阅 · 故事</span>
+                    <span>{isDemo ? '咖啡豆 · 冲煮 · 订阅 · 故事' : `在线服务 · 产品咨询 · 售后支持`}</span>
                   </div>
-                  <div className="wp-browser__fake-hero">
-                    <div>
-                      <span className="wp-browser__fake-kicker">山野烘焙 · 每周一炉</span>
-                      <h2>把山野，<br /><em>慢慢</em>倒进杯子里。</h2>
-                      <p>来自云南、埃塞俄比亚与哥伦比亚的小产区咖啡豆，小批量烘焙，把刚刚好的风味送到你的清晨。</p>
-                      <span className="wp-browser__fake-btn">挑一支本季咖啡豆 <Icon name="arrowRight" size={13} /></span>
-                    </div>
-                    <div className="wp-browser__fake-art">
-                      <span className="wp-browser__fake-sun" />
-                      <span className="wp-browser__fake-hill wp-browser__fake-hill--a" />
-                      <span className="wp-browser__fake-hill wp-browser__fake-hill--b" />
-                      <span className="wp-browser__fake-bag">野</span>
-                    </div>
-                  </div>
-                  <div className="wp-browser__fake-row">
-                    <span>01 · 歌姬 G1</span><span>02 · 暮林</span><span>03 · 雾岭</span>
-                  </div>
+                  {isDemo ? (
+                    <>
+                      <div className="wp-browser__fake-hero">
+                        <div>
+                          <span className="wp-browser__fake-kicker">山野烘焙 · 每周一炉</span>
+                          <h2>把山野，<br /><em>慢慢</em>倒进杯子里。</h2>
+                          <p>来自云南、埃塞俄比亚与哥伦比亚的小产区咖啡豆，小批量烘焙，把刚刚好的风味送到你的清晨。</p>
+                          <span className="wp-browser__fake-btn">挑一支本季咖啡豆 <Icon name="arrowRight" size={13} /></span>
+                        </div>
+                        <div className="wp-browser__fake-art">
+                          <span className="wp-browser__fake-sun" />
+                          <span className="wp-browser__fake-hill wp-browser__fake-hill--a" />
+                          <span className="wp-browser__fake-hill wp-browser__fake-hill--b" />
+                          <span className="wp-browser__fake-bag">野</span>
+                        </div>
+                      </div>
+                      <div className="wp-browser__fake-row">
+                        <span>01 · 歌姬 G1</span><span>02 · 暮林</span><span>03 · 雾岭</span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="wp-browser__fake-hero">
+                        <div>
+                          <span className="wp-browser__fake-kicker">组件预览 · {siteLabel}</span>
+                          <h2>这里是 {brandName}<br /><em>在线客服</em></h2>
+                          <p>聊天组件已读取该网站自己的配色、欢迎语与快捷问题，发送的消息会进入对应网站的收件箱。</p>
+                          <span className="wp-browser__fake-btn">咨询在线客服 <Icon name="arrowRight" size={13} /></span>
+                        </div>
+                        <div className="wp-browser__fake-art">
+                          <span className="wp-browser__fake-sun" />
+                          <span className="wp-browser__fake-hill wp-browser__fake-hill--a" />
+                          <span className="wp-browser__fake-hill wp-browser__fake-hill--b" />
+                          <span className="wp-browser__fake-bag">{brandMark}</span>
+                        </div>
+                      </div>
+                      <div className="wp-browser__fake-row">
+                        <span>网站 · {siteHost}</span><span>组件独立配置</span><span>消息直达收件箱</span>
+                      </div>
+                    </>
+                  )}
                 </div>
                 <div className="wp-browser__widget">
                   <ChatWidget
@@ -228,8 +317,8 @@ export default function WidgetPreview() {
                 <div><dt>快捷问题</dt><dd>{widget.quickReplies?.length || 0} 个 · {(widget.quickReplies || []).slice(0, 2).join(' / ')}{widget.quickReplies?.length > 2 ? ' …' : ''}</dd></div>
                 <div><dt>底部标识</dt><dd>{widget.showBranding !== false ? '显示 Moss Desk' : '仅显示品牌'}</dd></div>
               </dl>
-              <Link to="/settings" className="wp-card__link">
-                调整外观、文案与快捷问题 <Icon name="arrowRight" size={14} />
+              <Link to={settingsHref} className="wp-card__link">
+                {requestedKey ? '调整该网站的外观、文案与快捷问题' : '调整外观、文案与快捷问题'} <Icon name="arrowRight" size={14} />
               </Link>
             </section>
 
@@ -260,7 +349,7 @@ export default function WidgetPreview() {
               <span className="wp-note__mark"><Icon name="sparkles" size={15} /></span>
               <p>
                 这一版支持：访客消息直达收件箱、客服回复实时到达、输入中提示、自动回复、快捷问题、图片/文件附件与会话本地保存。
-                想调颜色和开场白？去 <Link to="/settings">聊天组件设置</Link>。
+                想调颜色和开场白？去 <Link to={settingsHref}>{requestedKey ? '网站与组件设置' : '聊天组件设置'}</Link>。
               </p>
             </div>
           </aside>

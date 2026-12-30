@@ -6,8 +6,9 @@
 # clang toolchain against the iPhoneOS 16.5 SDK, assembles Payload/MoosDesk.app
 # and zips a standard .ipa into public/downloads/MoosDesk-iOS-unsigned.ipa.
 #
-# Re-running is idempotent: the build/ directory is recreated from scratch, the
-# generated MoosBridgeJS.h is deterministic and the IPA is overwritten.
+# The client is fully native (UIKit, programmatic views, no WebView/WebKit).
+# Every `src/*.m` file is compiled; re-running is idempotent: the build/
+# directory is recreated from scratch and the IPA is overwritten.
 #
 set -euo pipefail
 
@@ -24,7 +25,6 @@ BUNDLE_DIR_NAME="MoosDesk.app"
 BUILD_DIR="$SCRIPT_DIR/build"
 PAYLOAD_DIR="$BUILD_DIR/Payload"
 APP_BUNDLE="$PAYLOAD_DIR/$BUNDLE_DIR_NAME"
-GENERATED_DIR="$BUILD_DIR/generated"
 IPA_DIR="$REPO_ROOT/public/downloads"
 IPA_PATH="$IPA_DIR/MoosDesk-iOS-unsigned.ipa"
 
@@ -34,7 +34,7 @@ fail() { printf '[build] ERROR: %s\n' "$*" >&2; exit 1; }
 # ---------------------------------------------------------------- preflight
 [ -x "$TC_BIN/clang-ios" ] || fail "clang-ios not found in $TC_BIN (override with MOOS_TC_BIN)"
 [ -d "$SDK_PATH/System/Library/Frameworks/UIKit.framework" ] || fail "iPhoneOS SDK not found at $SDK_PATH (override with MOOS_IOS_SDK)"
-command -v python3 >/dev/null 2>&1 || fail "python3 is required (embed_js.py / plist checks)"
+command -v python3 >/dev/null 2>&1 || fail "python3 is required (plist checks)"
 command -v zip     >/dev/null 2>&1 || fail "zip is required"
 command -v unzip   >/dev/null 2>&1 || fail "unzip is required"
 
@@ -48,22 +48,23 @@ log "version     : $(cli_version) (build 1)"
 # ---------------------------------------------------------------- clean build dir
 log "preparing $BUILD_DIR"
 rm -rf "$BUILD_DIR"
-mkdir -p "$APP_BUNDLE" "$GENERATED_DIR" "$IPA_DIR"
-
-# ---------------------------------------------------------------- embed bridge JS
-log "generating MoosBridgeJS.h from resources/moos-bridge.js"
-python3 "$SCRIPT_DIR/tools/embed_js.py" "$SCRIPT_DIR/resources/moos-bridge.js" "$GENERATED_DIR/MoosBridgeJS.h"
+mkdir -p "$APP_BUNDLE" "$IPA_DIR"
 
 # ---------------------------------------------------------------- compile + link
-SOURCES=(
-  "$SCRIPT_DIR/src/main.m"
-  "$SCRIPT_DIR/src/AppDelegate.m"
-  "$SCRIPT_DIR/src/SettingsViewController.m"
-  "$SCRIPT_DIR/src/WebViewController.m"
-)
+# Every Objective-C source under src/ is part of the app (glob, so new screens
+# are picked up automatically). There is no JavaScript bridge and no WebView.
+shopt -s nullglob
+SOURCES=("$SCRIPT_DIR"/src/*.m)
+shopt -u nullglob
+[ "${#SOURCES[@]}" -gt 0 ] || fail "no sources found under $SCRIPT_DIR/src"
+log "sources     : ${#SOURCES[@]} files"
 
+# Native frameworks only: UIKit/Foundation for the UI and networking,
+# PhotosUI + UniformTypeIdentifiers for attachments, UserNotifications for
+# MOSS PUSH/APNs, CoreGraphics/QuartzCore for charts and cards, QuickLook for
+# attachment previews. WebKit is deliberately NOT linked.
 FRAMEWORKS=(
-  UIKit WebKit Foundation PhotosUI UniformTypeIdentifiers CoreGraphics QuartzCore UserNotifications
+  UIKit Foundation PhotosUI UniformTypeIdentifiers CoreGraphics QuartzCore UserNotifications QuickLook
 )
 FRAMEWORK_FLAGS=()
 for framework in "${FRAMEWORKS[@]}"; do
@@ -89,7 +90,6 @@ log "compiling ${#SOURCES[@]} translation units -> $APP_BUNDLE/$APP_NAME"
   -miphoneos-version-min="$MIN_IOS" \
   -arch "$ARCH" \
   -I "$SCRIPT_DIR/src" \
-  -I "$GENERATED_DIR" \
   ${EXTRA_CFLAGS[@]+"${EXTRA_CFLAGS[@]}"} \
   "${FRAMEWORK_FLAGS[@]}" \
   "${SOURCES[@]}" \

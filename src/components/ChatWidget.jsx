@@ -177,6 +177,184 @@ function uploadErrorMessage(err) {
   return err?.message || '附件没有上传成功，请重试';
 }
 
+/* ---------- chat product orders (meta.type === 'order') ---------- */
+
+function orderStatusInfo(status) {
+  const key = String(status || '').trim().toLowerCase();
+  if (key === 'paid') return { label: '已支付', tone: 'paid' };
+  if (key === 'failed' || key === 'cancelled' || key === 'canceled' || key === 'closed') {
+    return { label: '已关闭', tone: 'closed' };
+  }
+  return { label: '待支付', tone: 'pending' };
+}
+
+function formatOrderMoney(cents, currency = 'cny') {
+  const value = Number(cents);
+  const safe = Number.isFinite(value) ? value / 100 : 0;
+  const code = String(currency || 'cny').toLowerCase();
+  const symbols = { cny: '¥', rmb: '¥', usd: '$', eur: '€', gbp: '£', jpy: '¥', hkd: 'HK$' };
+  const symbol = symbols[code];
+  const digits = code === 'jpy' ? 0 : 2;
+  const text = safe.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return symbol ? `${symbol}${text}` : `${text} ${code.toUpperCase()}`;
+}
+
+function formatOrderDateTime(value) {
+  if (!value) return '';
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** Only http(s) payment links are rendered as anchors; anything else is ignored. */
+function safeOrderPayUrl(...values) {
+  for (const value of values) {
+    const raw = typeof value === 'string' ? value.trim() : '';
+    if (!raw) continue;
+    try {
+      const base = typeof window !== 'undefined' && window.location ? window.location.origin : 'http://localhost';
+      const parsed = new URL(raw, base);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.href;
+    } catch {
+      /* ignore malformed links */
+    }
+  }
+  return '';
+}
+
+function OrderCard({ meta }) {
+  const snapshot = meta?.order && typeof meta.order === 'object' ? meta.order : {};
+  const statusInfo = orderStatusInfo(meta?.status ?? snapshot.status);
+  const orderNo = String(meta?.orderNo || snapshot.orderNo || snapshot.order_no || meta?.orderId || snapshot.id || '—');
+  const rawItems = Array.isArray(meta?.items) && meta.items.length
+    ? meta.items
+    : (Array.isArray(snapshot.items) ? snapshot.items : []);
+  const items = rawItems.filter((item) => item && typeof item === 'object');
+  const currency = String(meta?.currency || snapshot.currency || 'cny').toLowerCase();
+  const fallbackTotal = items.reduce((sum, item) => {
+    const qty = Math.max(1, Math.floor(Number(item?.qty) || 1));
+    const unit = Number.isFinite(Number(item?.priceCents))
+      ? Number(item.priceCents)
+      : (Number.isFinite(Number(item?.price)) ? Number(item.price) : 0);
+    return sum + unit * qty;
+  }, 0);
+  const amountCents = Number.isFinite(Number(meta?.amountCents))
+    ? Number(meta.amountCents)
+    : (Number.isFinite(Number(snapshot.amountCents)) ? Number(snapshot.amountCents) : fallbackTotal);
+  const payUrl = safeOrderPayUrl(meta?.payUrl, meta?.checkoutUrl, snapshot.checkoutUrl, snapshot.payUrl, snapshot.pay_url);
+  const paidAtText = formatOrderDateTime(meta?.paidAt || snapshot.paidAt || snapshot.paid_at);
+  const isPaid = statusInfo.tone === 'paid';
+  const isPending = statusInfo.tone === 'pending';
+  const isClosed = statusInfo.tone === 'closed';
+
+  return (
+    <div className={`cw-order cw-order--${statusInfo.tone}`}>
+      <div className="cw-order__head">
+        <span className="cw-order__eyebrow"><Icon name="cart" size={12} /> 商品订单</span>
+        <span className={`cw-order__status cw-order__status--${statusInfo.tone}`}>
+          <i aria-hidden="true" />{statusInfo.label}
+        </span>
+      </div>
+
+      {items.length > 0 ? (
+        <ul className="cw-order__items">
+          {items.map((item, index) => {
+            const name = String(item.name || item.title || '商品');
+            const qty = Math.max(1, Math.floor(Number(item.qty) || 1));
+            const unit = Number.isFinite(Number(item.priceCents))
+              ? Number(item.priceCents)
+              : (Number.isFinite(Number(item.price)) ? Number(item.price) : null);
+            const lineTotal = unit !== null ? unit * qty : null;
+            return (
+              <li className="cw-order__item" key={`${item.id || name}-${index}`}>
+                <div className="cw-order__item-main">
+                  <span className="cw-order__item-name">{name}</span>
+                  {lineTotal !== null ? (
+                    <span className="cw-order__item-amount">{formatOrderMoney(lineTotal, currency)}</span>
+                  ) : null}
+                </div>
+                <span className="cw-order__item-meta">
+                  {unit !== null ? `${formatOrderMoney(unit, currency)} × ${qty}` : `数量 × ${qty}`}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="cw-order__empty">客服为你准备的商品订单</p>
+      )}
+
+      <div className="cw-order__total">
+        <span>合计</span>
+        <strong>{formatOrderMoney(amountCents, currency)}</strong>
+      </div>
+
+      <div className="cw-order__meta">
+        <span>订单号</span>
+        <code>{orderNo}</code>
+      </div>
+
+      {isPaid ? (
+        <div className="cw-order__paid" role="status">
+          <span className="cw-order__paid-mark" aria-hidden="true"><Icon name="check" size={13} /></span>
+          <span className="cw-order__paid-text">
+            <strong>支付成功</strong>
+            <em>{paidAtText ? `${paidAtText} 完成支付` : '订单已支付'}</em>
+          </span>
+        </div>
+      ) : null}
+
+      {isPending && payUrl ? (
+        <a
+          className="cw-order__pay"
+          href={payUrl}
+          target="_blank"
+          rel="noreferrer"
+          aria-label={`前往支付订单 ${orderNo}`}
+        >
+          <span className="cw-order__pay-label">
+            <Icon name="shield" size={13} />
+            去支付 <strong>{formatOrderMoney(amountCents, currency)}</strong>
+          </span>
+          <Icon name="arrowUpRight" size={14} />
+        </a>
+      ) : null}
+
+      {isPending && !payUrl ? (
+        <p className="cw-order__note">
+          <Icon name="clock" size={12} /> 支付链接正在生成，请稍候；如长时间未出现，请联系客服。
+        </p>
+      ) : null}
+
+      {isPending ? (
+        <p className="cw-order__hint">
+          <span className="cw-order__pulse" aria-hidden="true" />
+          支付完成后订单状态会自动更新，无需刷新页面。
+        </p>
+      ) : null}
+
+      {isPaid && payUrl ? (
+        <a className="cw-order__link" href={payUrl} target="_blank" rel="noreferrer">
+          查看支付页面 <Icon name="external" size={12} />
+        </a>
+      ) : null}
+
+      {isPaid ? (
+        <p className="cw-order__hint cw-order__hint--paid">
+          <Icon name="check" size={12} /> 客服已同步看到支付成功，会尽快为你安排。
+        </p>
+      ) : null}
+
+      {isClosed ? (
+        <p className="cw-order__note">
+          <Icon name="info" size={12} /> 订单已关闭，如仍需购买请联系客服重新下单。
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export default function ChatWidget({
   variant = 'floating',
   autoOpen = false,
@@ -427,9 +605,33 @@ export default function ChatWidget({
       setUnread(embedded ? 0 : 1);
     };
 
+    // The agent's order card is refreshed server-side when payment settles. Merge by
+    // message id so the visitor's open chat updates from 待支付 to 已支付 without a reload.
+    // This event is not a new agent reply: do not bump unread or touch the typing indicator.
+    const onOrderUpdated = (event) => {
+      let payload;
+      try { payload = JSON.parse(event.data); } catch { return; }
+      if (!payload) return;
+      const conversation = payload.conversation;
+      const cid = payload.conversationId
+        || conversation?.id
+        || payload.message?.conversation_id
+        || null;
+      if (cid && convIdRef.current && cid !== convIdRef.current) return;
+      if (cid) {
+        setConvId(cid);
+        convIdRef.current = cid;
+      }
+      const incoming = [];
+      if (Array.isArray(conversation?.messages)) incoming.push(...visibleMessages(conversation.messages));
+      if (payload.message) incoming.push(...visibleMessages([payload.message]));
+      if (incoming.length) setMessages((prev) => mergeMessages(prev, incoming));
+    };
+
     source.addEventListener('message', onMessage);
     source.addEventListener('typing', onTyping);
     source.addEventListener('reset', onReset);
+    source.addEventListener('order.updated', onOrderUpdated);
     source.onerror = () => {
       // EventSource retries transient failures itself; only re-open manually when it gave up.
       if (closed) return;
@@ -446,6 +648,7 @@ export default function ChatWidget({
       source.removeEventListener('message', onMessage);
       source.removeEventListener('typing', onTyping);
       source.removeEventListener('reset', onReset);
+      source.removeEventListener('order.updated', onOrderUpdated);
       source.close();
     };
   }, [identityReady, identity, sessionReady, sessionContact, sseNonce, embedded]);
@@ -709,8 +912,9 @@ export default function ChatWidget({
                   const attachments = messageAttachments(m.meta);
                   const hasBody = Boolean(String(m.body || '').trim());
                   const mediaOnly = !hasBody && attachments.length > 0;
+                  const orderMeta = m.meta?.type === 'order' ? m.meta : null;
                   return (
-                    <div key={m.id} className={`cw-msg ${fromVisitor ? 'cw-msg--visitor' : 'cw-msg--agent'} ${showMeta ? 'cw-msg--group-start' : ''}`}>
+                    <div key={m.id} className={`cw-msg ${fromVisitor ? 'cw-msg--visitor' : 'cw-msg--agent'} ${showMeta ? 'cw-msg--group-start' : ''} ${orderMeta ? 'cw-msg--order' : ''}`}>
                       {!fromVisitor && (
                         <span className="cw-msg__avatar" aria-hidden="true">
                           {automated ? assistantMark : (m.author_name || brandName).slice(0, 1)}
@@ -722,7 +926,9 @@ export default function ChatWidget({
                             {automated && isDemo ? '小野 · 自动回复' : (automated ? '自动回复' : (m.author_name || '客服伙伴'))}
                           </span>
                         )}
-                        {(hasBody || attachments.length > 0) && (
+                        {orderMeta ? (
+                          <OrderCard meta={orderMeta} />
+                        ) : (hasBody || attachments.length > 0) && (
                           <div className={`cw-msg__bubble ${mediaOnly ? 'cw-msg__bubble--media' : ''}`}>
                             {hasBody && <div className="cw-msg__text">{m.body}</div>}
                             {attachments.length > 0 && (

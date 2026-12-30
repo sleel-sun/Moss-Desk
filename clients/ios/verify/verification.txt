@@ -1,0 +1,113 @@
+# Moss Desk 客服 iOS 原生客户端 — 构建与静态验证记录
+生成时间: 2026-12-29 15:03:41 CST
+
+## 1. 最终产物（NATIVE APP v1，无 WebView/WKWebView）
+-rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness 637653 Dec 29 15:03 public/downloads/MoosDesk-iOS-unsigned.ipa
+e666558bb37f2a4dd4e755346b7a99d0728573e8a112a22e7360f61cee471b78  public/downloads/MoosDesk-iOS-unsigned.ipa
+
+注：IPA 为 zip 打包，每次 build 的归档时间戳不同，SHA-256 随构建变化；以 `public/downloads/` 与 `dist/downloads/` 当前文件为准，二者应一致。
+
+## 2. bash clients/ios/build.sh
+[build] clang-ios   : /vol1/@appshare/fn-deepseek-harness/build-area/tc/bin/clang-ios
+[build] SDK         : /vol1/@appshare/fn-deepseek-harness/build-area/theos-src/sdks/iPhoneOS16.5.sdk
+[build] target      : arm64-apple-ios15.0
+[build] version     : 1.0.0 (build 1)
+[build] preparing /vol1/@appshare/fn-deepseek-harness/客服/clients/ios/build
+[build] sources     : 34 files
+[build] apns env    : sandbox (MOOS_APNS_PRODUCTION=0)
+[build] compiling 34 translation units -> /vol1/@appshare/fn-deepseek-harness/客服/clients/ios/build/Payload/MoosDesk.app/MoosDesk
+[build] assembling bundle resources
+[build] Info.plist OK: MoosDesk 1.0.0 (com.moosdesk.cs), min iOS 15.0
+[build] ad-hoc signed with ldid (LC_CODE_SIGNATURE embedded)
+[build] packaging IPA -> /vol1/@appshare/fn-deepseek-harness/客服/public/downloads/MoosDesk-iOS-unsigned.ipa
+[build] done
+[build]   ipa    : /vol1/@appshare/fn-deepseek-harness/客服/public/downloads/MoosDesk-iOS-unsigned.ipa
+[build]   size   : 624K (637653 bytes)
+[build]   sha256 : e666558bb37f2a4dd4e755346b7a99d0728573e8a112a22e7360f61cee471b78
+[build]   binary : 1.5M  (Mach-O 64-bit arm64 executable, flags:<NOUNDEFS|DYLDLINK|TWOLEVEL|PIE>)
+
+## 3. bash clients/ios/verify.sh
+== archive ==
+No errors detected in compressed data of /vol1/@appshare/fn-deepseek-harness/客服/public/downloads/MoosDesk-iOS-unsigned.ipa.
+[verify] ok   unzip -t passed
+[verify] ok   Payload/MoosDesk.app present
+== bundle contents ==
+[verify]   total 1580
+[verify]   drwxr-xr-x 1 fn-deepseek-harness fn-deepseek-harness     554 Dec 29 15:03 .
+[verify]   drwxr-xr-x 1 fn-deepseek-harness fn-deepseek-harness      24 Dec 29 15:02 ..
+[verify]   -rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness    1812 Dec 29 15:03 AppIcon20x20@2x.png
+[verify]   -rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness    2875 Dec 29 15:03 AppIcon20x20@3x.png
+[verify]   -rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness    1217 Dec 29 15:03 AppIcon29x29.png
+[verify]   -rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness    2828 Dec 29 15:03 AppIcon29x29@2x.png
+[verify]   -rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness    4611 Dec 29 15:03 AppIcon29x29@3x.png
+[verify]   -rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness    4084 Dec 29 15:03 AppIcon40x40@2x.png
+[verify]   -rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness    6397 Dec 29 15:03 AppIcon40x40@3x.png
+[verify]   -rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness    2875 Dec 29 15:03 AppIcon60x60.png
+[verify]   -rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness    6397 Dec 29 15:03 AppIcon60x60@2x.png
+[verify]   -rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness   10235 Dec 29 15:03 AppIcon60x60@3x.png
+[verify]   -rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness    3895 Dec 29 15:03 AppIcon76x76.png
+[verify]   -rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness    8418 Dec 29 15:03 AppIcon76x76@2x~ipad.png
+[verify]   -rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness    9236 Dec 29 15:03 AppIcon83.5x83.5@2x~ipad.png
+[verify]   -rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness    5199 Dec 29 15:03 Info.plist
+[verify]   -rwxr-xr-x 1 fn-deepseek-harness fn-deepseek-harness 1515456 Dec 29 15:03 MoosDesk
+[verify]   -rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness       8 Dec 29 15:03 PkgInfo
+== Info.plist ==
+[verify] ok   executable: MoosDesk (1515456 bytes)
+[verify] ok   Mach-O 64-bit arm64 executable (0x100000C), 28 load commands
+[verify] ok   platform=iOS minos=15.0 sdk=16.5 (LC_BUILD_VERSION)
+[verify] ok   linked dylibs (11): UIKit, Foundation, PhotosUI, UniformTypeIdentifiers, CoreGraphics, QuartzCore, UserNotifications, QuickLook, libobjc.A.dylib, libSystem.B.dylib, CoreFoundation
+[verify] ok   Info.plist keys: MoosDesk 1.0.0 (com.moosdesk.cs), UIDeviceFamily=[1, 2]
+[verify] ok   display name = 客服工作台; supported platforms = ['iPhoneOS']; required capabilities = ['arm64']
+[verify] ok   ATS allows arbitrary loads; status bar style = UIStatusBarStyleDarkContent
+[verify] ok   6 icon base names -> 13 PNG variants present, all valid PNGs
+[verify] ok   home screen icon AppIcon60x60@3x.png = 180x180
+[verify] ok   PkgInfo = APPL????
+[verify] ok   executable bit set
+[verify] ok   native API markers + default server URL present; no WebView/bridge markers
+[verify] ok   MOSS PUSH v1 native deep link / APNs upload present (apns env hint: sandbox)
+[verify] ok   34 native source files: no WebView/WebKit/bridge references
+[verify] ok   no moos-bridge.js in app bundle
+[verify] ok   ad-hoc code signature embedded (SuperBlob at offset 1503360, 12096 bytes)
+[verify] ok   permissions: executable 755, other bundle files 644
+[verify] ok   Info.plist / Mach-O / icons verified
+== sizes ==
+[verify] ipa  : 624K (637653 bytes)
+[verify] app  : 1.6M
+[verify] bin  : 1.5M  Mach-O 64-bit arm64 executable, flags:<NOUNDEFS|DYLDLINK|TWOLEVEL|PIE>
+== ld signature ==
+[verify] ok   ldid -e exited 0 (binary is signed; ad-hoc signature carries no entitlements blob)
+== sha256 ==
+[verify] e666558bb37f2a4dd4e755346b7a99d0728573e8a112a22e7360f61cee471b78  /vol1/@appshare/fn-deepseek-harness/客服/public/downloads/MoosDesk-iOS-unsigned.ipa
+== zip listing (top level) ==
+[verify] Archive:  /vol1/@appshare/fn-deepseek-harness/客服/public/downloads/MoosDesk-iOS-unsigned.ipa
+[verify]   Length      Date    Time    Name
+[verify] ---------  ---------- -----   ----
+[verify]         0  2026-12-29 15:02   Payload/
+[verify]         0  2026-12-29 15:03   Payload/MoosDesk.app/
+[verify]      5199  2026-12-29 15:03   Payload/MoosDesk.app/Info.plist
+[verify]         8  2026-12-29 15:03   Payload/MoosDesk.app/PkgInfo
+[verify]      2875  2026-12-29 15:03   Payload/MoosDesk.app/AppIcon60x60.png
+[verify]      6397  2026-12-29 15:03   Payload/MoosDesk.app/AppIcon60x60@2x.png
+[verify]     10235  2026-12-29 15:03   Payload/MoosDesk.app/AppIcon60x60@3x.png
+[verify]      3895  2026-12-29 15:03   Payload/MoosDesk.app/AppIcon76x76.png
+[verify]      8418  2026-12-29 15:03   Payload/MoosDesk.app/AppIcon76x76@2x~ipad.png
+
+[verify] ALL CHECKS PASSED
+
+## 4. 源码清单（34 个 .m）
+AnalyticsViewController.m AppDelegate.m ArticleEditViewController.m ArticleViewController.m AutomationsViewController.m CannedViewController.m ContactDetailViewController.m ContactEditViewController.m ContactsViewController.m ConversationViewController.m ImageViewerViewController.m InboxViewController.m KnowledgeViewController.m LaunchViewController.m LoginViewController.m MainTabBarController.m MeViewController.m MoosApi.m MoosChartView.m MoosCommon.m MoosImageLoader.m MoosMarkdown.m MoosMessageCell.m MoosPushManager.m MoosSSE.m MoosStore.m MoosTheme.m MoosUI.m PasswordViewController.m ProfileEditViewController.m ServerViewController.m TeamViewController.m TenantPickerViewController.m main.m 
+
+## 5. 契约 §2 人工代码审阅清单
+- 登录/工作区: LoginViewController.m, ServerViewController.m, TenantPickerViewController.m, LaunchViewController.m, AppDelegate.m (Cookie/401/switch-tenant/logout)
+- 会话 Inbox: InboxViewController.m, MainTabBarController.m (chips/筛选/搜索/刷新/SSE 实时/角标)
+- 会话详情: ConversationViewController.m, MoosMessageCell.m, ImageViewerViewController.m (气泡/备注/AI/系统/附件/上传/快捷回复/AI sheet/指派/优先级/标签/星标/解决)
+- 联系人: ContactsViewController.m, ContactDetailViewController.m, ContactEditViewController.m
+- 知识库: KnowledgeViewController.m, ArticleViewController.m, ArticleEditViewController.m, MoosMarkdown.m
+- 数据洞察: AnalyticsViewController.m, MoosChartView.m
+- 我的/设置: MeViewController.m, TeamViewController.m, CannedViewController.m, AutomationsViewController.m, ProfileEditViewController.m, PasswordViewController.m, ServerViewController.m
+- 推送: MoosPushManager.m, MoosSSE.m, AppDelegate.m (MOSS PUSH v1 + APNs token + 通知点击深链)
+- 原生基础: MoosApi.m, MoosStore.m, MoosCommon.m, MoosTheme.m, MoosUI.m, MoosImageLoader.m, main.m
+
+## 6. 已知限制
+- Linux 交叉编译，无 iOS 模拟器/真机运行时测试；仅通过编译、Mach-O/plist/图标/签名/无 WebView 静态审计与代码审阅验证。
+- 未签名 IPA（ldid ad-hoc），需 AltStore/Sideloadly/爱思等自签侧载；APNs 需要 Apple 开发者证书与推送能力，侧载通常用自建 SSE + 本地通知兜底。

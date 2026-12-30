@@ -2,152 +2,206 @@
 //  AppDelegate.m
 //  MossDesk
 //
-//  Window + push plumbing (MOSS PUSH v1, see docs/PUSH_CONTRACT.md §9):
-//  - installs itself as UNUserNotificationCenter delegate at launch;
-//  - registers APNs through `registerForRemoteNotifications` once Web calls
-//    `pushStart` and notification authorization is granted (WebViewController);
-//  - turns the device token into hex and hands it to WebViewController via
-//    NSNotificationCenter;
-//  - always presents notifications while the app is in the foreground;
-//  - opens the tapped conversation (`conversationId` in userInfo), stashing it
-//    in NSUserDefaults when the page is not ready (cold start / still loading).
+//  Native app shell (no WebView): owns the window, switches between the
+//  launch / auto-login screen, the native login flow and the five-tab
+//  workbench, and forwards notifications + APNs callbacks to MoosPushManager.
 //
 
 #import "AppDelegate.h"
-#import "WebViewController.h"
 #import "MoosCommon.h"
+#import "MoosTheme.h"
+#import "MoosApi.h"
+#import "MoosStore.h"
+#import "MoosPushManager.h"
+#import "LaunchViewController.h"
+#import "LoginViewController.h"
+#import "MainTabBarController.h"
+
+@interface AppDelegate ()
+@property (nonatomic, strong, nullable) MainTabBarController *mainController;
+@property (nonatomic, strong, nullable) UINavigationController *loginNavigation;
+@end
 
 @implementation AppDelegate
 
-- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
-    (void)application;
+- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary<UIApplicationLaunchOptionsKey, id> *)launchOptions {
+    UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+    center.delegate = self;
 
-    // Must be set before any notification can be delivered (cold start from a
-    // notification tap included), so install the delegate before the window.
-    [UNUserNotificationCenter currentNotificationCenter].delegate = self;
-
-    // Cold start by tapping a remote notification: stash the conversation id.
-    // WebViewController delivers it after the page finishes loading (and
-    // `didReceiveNotificationResponse` covers the same tap, deduplicated by the
-    // single pending key).
-    NSDictionary *remotePayload = launchOptions[UIApplicationLaunchOptionsRemoteNotificationKey];
-    NSString *launchConversationId = MoosConversationIdFromPayload(remotePayload);
-    if (launchConversationId.length > 0) {
-        [[NSUserDefaults standardUserDefaults] setObject:launchConversationId
-                                                  forKey:MOOS_PUSH_PENDING_CONVERSATION_KEY];
-        [[NSUserDefaults standardUserDefaults] synchronize];
+    // Cold start from a push notification: remember the target conversation so
+    // it opens as soon as the workbench is ready.
+    NSDictionary *launchPayload = launchOptions[UIApplicationLaunchOptionsRemoteNotificationKey];
+    if ([launchPayload isKindOfClass:[NSDictionary class]]) {
+        NSString *conversationId = MoosConversationIdFromPayload(launchPayload);
+        if (conversationId.length > 0) {
+            [[NSUserDefaults standardUserDefaults] setObject:conversationId forKey:MOOS_PUSH_PENDING_CONVERSATION_KEY];
+        }
     }
 
-    // The app deliberately ships without a LaunchScreen storyboard; paint the
-    // window in the workbench paper colour so the first frame matches the UI.
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserver:self selector:@selector(handleAuthExpired:) name:MOOS_AUTH_EXPIRED_NOTIFICATION object:nil];
+    [nc addObserver:self selector:@selector(handleOpenConversation:) name:MoosPushOpenConversationNotification object:nil];
+
     UIWindow *window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    window.backgroundColor = MoosColor(kMoosPaper);
-    WebViewController *root = [[WebViewController alloc] init];
-    window.rootViewController = root;
+    window.backgroundColor = MoosColor(kMoosOat);
     self.window = window;
+
+    if ([[MoosApi sharedApi] hasSession]) {
+        [self showLaunchAnimated:NO];
+    } else {
+        [self showLoginAnimated:NO];
+    }
     [window makeKeyAndVisible];
     return YES;
 }
 
-- (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {
-    (void)application;
-    [[NSURLCache sharedURLCache] removeAllCachedResponses];
+#pragma mark - Root switching
+
+- (void)setRootViewController:(UIViewController *)controller animated:(BOOL)animated {
+    UIViewController *current = self.window.rootViewController;
+    if (current.presentedViewController != nil) {
+        [current dismissViewControllerAnimated:NO completion:nil];
+    }
+    if (animated && current != nil && current != controller) {
+        [UIView transitionWithView:self.window
+                          duration:0.32
+                           options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowAnimatedContent
+                        animations:^{
+            self.window.rootViewController = controller;
+        } completion:nil];
+    } else {
+        self.window.rootViewController = controller;
+    }
+    [self.window makeKeyAndVisible];
 }
 
-#pragma mark - Remote notification registration
+- (void)showLaunchAnimated:(BOOL)animated {
+    self.mainController = nil;
+    self.loginNavigation = nil;
+    LaunchViewController *launch = [[LaunchViewController alloc] init];
+    __weak typeof(self) weakSelf = self;
+    launch.onReady = ^{
+        [weakSelf showMainAnimated:YES];
+    };
+    launch.onNeedsLogin = ^{
+        [weakSelf showLoginAnimated:YES];
+    };
+    [self setRootViewController:launch animated:animated];
+}
 
-- (void)application:(UIApplication *)application
-    didRegisterForRemoteNotificationsWithDeviceToken:(NSData *)deviceToken {
-    (void)application;
-    if (deviceToken.length == 0) {
+- (void)showLoginAnimated:(BOOL)animated {
+    self.mainController = nil;
+    if (self.loginNavigation != nil && self.window.rootViewController == self.loginNavigation) {
+        // Already on the login screen (e.g. a second 401 while logging in).
         return;
     }
-    const unsigned char *bytes = (const unsigned char *)deviceToken.bytes;
-    NSMutableString *hex = [NSMutableString stringWithCapacity:deviceToken.length * 2];
-    for (NSUInteger i = 0; i < deviceToken.length; i++) {
-        [hex appendFormat:@"%02x", bytes[i]];
-    }
-    NSString *token = [hex copy];
-    void (^deliver)(void) = ^{
-        [[NSNotificationCenter defaultCenter] postNotificationName:MOOS_PUSH_DEVICE_TOKEN_NOTIFICATION
-                                                            object:nil
-                                                          userInfo:@{@"token": token}];
+    LoginViewController *login = [[LoginViewController alloc] init];
+    __weak typeof(self) weakSelf = self;
+    login.onAuthenticated = ^{
+        [weakSelf showMainAnimated:YES];
     };
-    if ([NSThread isMainThread]) {
-        deliver();
-    } else {
-        dispatch_async(dispatch_get_main_queue(), deliver);
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:login];
+    nav.navigationBarHidden = YES;
+    self.loginNavigation = nav;
+    [self setRootViewController:nav animated:animated];
+}
+
+- (void)showMainAnimated:(BOOL)animated {
+    self.loginNavigation = nil;
+    MainTabBarController *main = [[MainTabBarController alloc] init];
+    self.mainController = main;
+    [self setRootViewController:main animated:animated];
+
+    [[MoosStore sharedStore] startRealtime];
+    [[MoosPushManager sharedManager] start];
+
+    // Consume a deep link captured while signed out / cold starting.
+    NSString *pending = [[MoosPushManager sharedManager] takePendingConversationId];
+    if (pending.length > 0) {
+        [main openConversationWithId:pending];
     }
 }
 
-- (void)application:(UIApplication *)application
-    didFailToRegisterForRemoteNotificationsWithError:(NSError *)error {
-    (void)application;
-    NSString *message = error.localizedDescription.length > 0 ? error.localizedDescription : @"无法注册远程通知";
-    void (^deliver)(void) = ^{
-        [[NSNotificationCenter defaultCenter] postNotificationName:MOOS_PUSH_REGISTRATION_FAILED_NOTIFICATION
-                                                            object:nil
-                                                          userInfo:@{@"error": message}];
-    };
-    if ([NSThread isMainThread]) {
-        deliver();
-    } else {
-        dispatch_async(dispatch_get_main_queue(), deliver);
+#pragma mark - Session events
+
+- (void)handleAuthExpired:(NSNotification *)notification {
+    // MoosApi already cleared the stored cookie; drop the in-memory snapshot and
+    // stop push + realtime before showing the login screen again.
+    [[MoosStore sharedStore] reset];
+    [[MoosPushManager sharedManager] stop];
+    [self showLoginAnimated:YES];
+}
+
+- (void)handleOpenConversation:(NSNotification *)notification {
+    NSString *conversationId = MoosString(notification.userInfo[MoosPushConversationIdKey]);
+    if (conversationId.length == 0) return;
+    if (self.mainController == nil || self.window.rootViewController != self.mainController) {
+        // Not signed in yet: routeToConversationWithId stashes it as pending.
+        [[MoosPushManager sharedManager] routeToConversationWithId:conversationId];
+        return;
     }
+    [self.mainController openConversationWithId:conversationId];
+}
+
+#pragma mark - App lifecycle
+
+- (void)applicationDidEnterBackground:(UIApplication *)application {
+    [[MoosStore sharedStore] pauseRealtime];
+    [[MoosPushManager sharedManager] pause];
+}
+
+- (void)applicationWillEnterForeground:(UIApplication *)application {
+    [[MoosStore sharedStore] resumeRealtime];
+    [[MoosPushManager sharedManager] resume];
+    // A deep link tapped while backgrounded may have been stashed before the
+    // workbench finished loading; open it now if we are showing the workbench.
+    NSString *pending = [[MoosPushManager sharedManager] takePendingConversationId];
+    if (pending.length > 0 && self.mainController != nil && self.window.rootViewController == self.mainController) {
+        [self.mainController openConversationWithId:pending];
+    }
+}
+
+- (void)applicationDidBecomeActive:(UIApplication *)application {
+    // Refresh badge-able unread state when returning to the app.
+    if (self.mainController != nil) {
+        [[MoosStore sharedStore] resumeRealtime];
+    }
+}
+
+#pragma mark - APNs registration
+
+- (void)application:(UIApplication *)application didRegisterForRemoteNotificationsWithDeviceToken:(NSData *)deviceToken {
+    [[MoosPushManager sharedManager] handleDeviceToken:deviceToken];
+}
+
+- (void)application:(UIApplication *)application didFailToRegisterForRemoteNotificationsWithError:(NSError *)error {
+    [[MoosPushManager sharedManager] handleRegistrationFailure:error];
+}
+
+- (void)application:(UIApplication *)application didReceiveRemoteNotification:(NSDictionary *)userInfo fetchCompletionHandler:(void (^)(UIBackgroundFetchResult))completionHandler {
+    [[MoosPushManager sharedManager] handleRemoteNotificationUserInfo:userInfo];
+    if (completionHandler) completionHandler(UIBackgroundFetchResultNewData);
 }
 
 #pragma mark - UNUserNotificationCenterDelegate
 
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
        willPresentNotification:(UNNotification *)notification
-         withCompletionHandler:(void (^)(UNNotificationPresentationOptions options))completionHandler {
-    (void)center;
-    (void)notification;
-    // Always show APNs notifications while the app is in the foreground. The
-    // Web bridge only posts a local fallback when `apnsReady === false`, so a
-    // properly signed build never gets duplicate banners.
-    completionHandler(UNNotificationPresentationOptionBanner |
-                      UNNotificationPresentationOptionList |
-                      UNNotificationPresentationOptionSound);
+         withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler {
+    // MOSS PUSH foreground notifications are local notifications posted by
+    // MoosPushManager; show them as a banner while the app is active too.
+    UNNotificationPresentationOptions options = UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList | UNNotificationPresentationOptionSound;
+    if (completionHandler) completionHandler(options);
 }
 
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
 didReceiveNotificationResponse:(UNNotificationResponse *)response
          withCompletionHandler:(void (^)(void))completionHandler {
-    (void)center;
     NSDictionary *userInfo = response.notification.request.content.userInfo;
-    NSString *conversationId = MoosConversationIdFromPayload(userInfo);
-    void (^deliver)(void) = ^{
-        if (conversationId.length > 0) {
-            WebViewController *controller = [self rootWebViewController];
-            if (controller != nil) {
-                // Stores the id as pending itself when the page is not ready.
-                [controller openConversation:conversationId];
-            } else {
-                [[NSUserDefaults standardUserDefaults] setObject:conversationId
-                                                          forKey:MOOS_PUSH_PENDING_CONVERSATION_KEY];
-                [[NSUserDefaults standardUserDefaults] synchronize];
-            }
-        }
-        if (completionHandler != nil) {
-            completionHandler();
-        }
-    };
-    if ([NSThread isMainThread]) {
-        deliver();
-    } else {
-        dispatch_async(dispatch_get_main_queue(), deliver);
+    if ([userInfo isKindOfClass:[NSDictionary class]] && userInfo.count > 0) {
+        [[MoosPushManager sharedManager] handleRemoteNotificationUserInfo:userInfo];
     }
-}
-
-#pragma mark - Helpers
-
-- (nullable WebViewController *)rootWebViewController {
-    UIViewController *root = self.window.rootViewController;
-    if ([root isKindOfClass:[WebViewController class]]) {
-        return (WebViewController *)root;
-    }
-    return nil;
+    if (completionHandler) completionHandler();
 }
 
 @end

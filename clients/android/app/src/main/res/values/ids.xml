@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="tag_error_view" type="id" />
+    <item name="tag_image_url" type="id" />
+    <item name="tag_row_id" type="id" />
+    <item name="tag_check_bg" type="id" />
+    <item name="tag_auto_name" type="id" />
+</resources>

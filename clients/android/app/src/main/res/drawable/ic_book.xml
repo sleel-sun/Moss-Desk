@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 由 tools/gen_icons.py 生成：24dp / 线宽 1.8 / 圆头圆角，运行时 tint。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M4 5.5 C6.8 4.4 9.5 4.4 12 5.5 C14.5 4.4 17.2 4.4 20 5.5 L20 19 C17.2 17.9 14.5 17.9 12 19 C9.5 17.9 6.8 17.9 4 19 Z" />
+    <path android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12 5.5 L12 19" />
+</vector>

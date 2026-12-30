@@ -1152,6 +1152,22 @@ async function main() {
     assert.equal(data.website?.key, 'partner-a');
   });
 
+  await check('白名单：同源请求（/embed/:key iframe、组件预览）不受白名单限制', async () => {
+    // iframe 内的页面由本站提供，浏览器 Referer 是本站 /embed/<key>，不是宿主站点；
+    // 此类同源请求必须放行，否则白名单站点嵌入后 iframe 内所有 API 都会 403。
+    const viaReferer = await A.get('/api/public/widget/partner-a/config', { expect: 200, headers: { referer: `${BASE}/embed/partner-a` } });
+    assert.equal(viaReferer.data.website?.key, 'partner-a', '本站 Referer 的配置请求应放行');
+    const viaOrigin = await A.get('/api/public/widget/partner-a/config', { expect: 200, headers: { origin: BASE, referer: 'https://evil.example/' } });
+    assert.equal(viaOrigin.data.website?.key, 'partner-a', '本站 Origin 的配置请求应放行');
+    // 但来自第三方未授权站点的 /embed/:key 页面加载（直接 iframe 嵌入）必须拒绝。
+    const denied = await fetch(`${BASE}/embed/partner-a`, { headers: { referer: 'https://evil.example/' } });
+    assert.equal(denied.status, 403, `未授权站点直接 iframe 嵌入 /embed/:key 应 403，实际 ${denied.status}`);
+    const allowed = await fetch(`${BASE}/embed/partner-a`, { headers: { referer: 'https://allowed.example/page' } });
+    assert.equal(allowed.status, 200, `白名单站点 iframe 嵌入 /embed/:key 应 200，实际 ${allowed.status}`);
+    const self = await fetch(`${BASE}/embed/partner-a`, { headers: { referer: `${BASE}/widget/partner-a` } });
+    assert.equal(self.status, 200, `本站页面 iframe 嵌入 /embed/:key 应 200，实际 ${self.status}`);
+  });
+
   await check('白名单：Referer 回退，且 Origin 优先于 Referer', async () => {
     const okRef = await A.get('/api/public/widget/partner-a/config', { expect: 200, headers: { referer: 'https://allowed.example/page/x' } });
     assert.equal(okRef.data.website?.key, 'partner-a');

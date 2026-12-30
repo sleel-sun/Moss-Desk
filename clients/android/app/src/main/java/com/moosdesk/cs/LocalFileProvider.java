@@ -9,7 +9,6 @@ import android.net.Uri;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
-import android.webkit.MimeTypeMap;
 
 import java.io.File;
 import java.io.FileNotFoundException;
@@ -110,12 +109,44 @@ public class LocalFileProvider extends ContentProvider {
         int dot = name.lastIndexOf('.');
         if (dot >= 0 && dot < name.length() - 1) {
             String ext = name.substring(dot + 1).toLowerCase(Locale.ROOT);
-            String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+            String mime = mimeForExtension(ext);
             if (mime != null && !mime.isEmpty()) {
                 return mime;
             }
         }
         return "application/octet-stream";
+    }
+
+    /** 自带扩展名 → MIME 映射（不依赖任何 Web 组件）。 */
+    static String mimeForExtension(String ext) {
+        if (ext == null) {
+            return null;
+        }
+        switch (ext.toLowerCase(Locale.ROOT)) {
+            case "png": return "image/png";
+            case "jpg":
+            case "jpeg": return "image/jpeg";
+            case "webp": return "image/webp";
+            case "gif": return "image/gif";
+            case "bmp": return "image/bmp";
+            case "svg": return "image/svg+xml";
+            case "heic": return "image/heic";
+            case "pdf": return "application/pdf";
+            case "zip": return "application/zip";
+            case "txt":
+            case "log": return "text/plain";
+            case "csv": return "text/csv";
+            case "json": return "application/json";
+            case "md": return "text/markdown";
+            case "mp4": return "video/mp4";
+            case "mp3": return "audio/mpeg";
+            case "m4a": return "audio/mp4";
+            case "doc": return "application/msword";
+            case "docx": return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            case "xls": return "application/vnd.ms-excel";
+            case "xlsx": return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            default: return null;
+        }
     }
 
     @Override

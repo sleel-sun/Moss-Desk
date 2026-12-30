@@ -47,6 +47,10 @@ public class PushService extends Service {
     private static final int READ_TIMEOUT_MS = 45000;
 
     private volatile boolean alive;
+    /** 供原生设置页展示的轻量状态：idle / connecting / connected / reconnecting / stopped。 */
+    static volatile String state = "idle";
+    static volatile String lastError = "";
+
     private volatile boolean reconnectRequested;
     private volatile HttpURLConnection activeConnection;
     private Thread worker;
@@ -109,6 +113,7 @@ public class PushService extends Service {
         String action = intent == null ? ACTION_START : intent.getAction();
         if (ACTION_STOP.equals(action)) {
             alive = false;
+            state = "stopped";
             stopForegroundCompat();
             stopSelf();
             return START_NOT_STICKY;
@@ -231,6 +236,8 @@ public class PushService extends Service {
             }
             if (code == 401 || code == 403) {
                 // token 失效 / 设备被停用 / 用户被移除：清配置并停止（重新打开 App 会重新注册）
+                state = "stopped";
+                lastError = "推送凭证已失效（HTTP " + code + "）";
                 Log.w(TAG, "push stream rejected HTTP " + code + ", stop push");
                 PushStore.clearConfig(this);
                 alive = false;
@@ -274,6 +281,7 @@ public class PushService extends Service {
         HttpURLConnection conn = null;
         BufferedReader reader = null;
         try {
+            state = "connecting";
             URL url = new URL(base + "/api/client/push/stream?since=" + since);
             conn = (HttpURLConnection) url.openConnection();
             activeConnection = conn;
@@ -295,10 +303,14 @@ public class PushService extends Service {
                 return code;
             }
             if (code != 200) {
+                state = "reconnecting";
+                lastError = "推送流 HTTP " + code;
                 Log.w(TAG, "push stream HTTP " + code);
                 drainQuietly(conn);
                 return RESULT_ERROR;
             }
+            state = "connected";
+            lastError = "";
             reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
             PushProtocol.SseParser parser = new PushProtocol.SseParser();
             String line;
@@ -321,6 +333,8 @@ public class PushService extends Service {
                 return RESULT_RECONNECT;
             }
             if (alive) {
+                state = "reconnecting";
+                lastError = "推送连接中断：" + e.getClass().getSimpleName();
                 Log.w(TAG, "push stream error: " + e.getClass().getSimpleName()
                         + (e.getMessage() == null ? "" : (": " + e.getMessage())));
             }

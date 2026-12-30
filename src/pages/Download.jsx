@@ -27,24 +27,24 @@ const PLATFORMS = {
 
 const FEATURES = [
   {
+    icon: 'layers',
+    title: '完全原生，不套网页',
+    text: 'Android 用原生 View、iOS 用 UIKit 独立绘制，不再内嵌浏览器或加载网页；启动快、滚动跟手，返回手势与键盘交互都像系统 App。',
+  },
+  {
     icon: 'message',
-    title: '像 App 一样打开工作台',
-    text: '独立的原生外壳承载 Moss Desk，告别浏览器标签页；返回键与侧滑手势直接退回上一页会话。',
+    title: '会话与工作流一屏掌握',
+    text: '收件箱筛选、搜索与实时新消息，会话里直接回复、内部备注、快捷回复、AI 辅助、状态/指派人/标签，附件也能随时查看。',
   },
   {
-    icon: 'paperclip',
-    title: '拍照与文件上传',
-    text: '回复时可以调用相机拍照或从相册、文件里挑选附件，和网页端一样随对话发出。',
-  },
-  {
-    icon: 'download',
-    title: '附件与导出直接下载',
-    text: '对话附件、访客上传的文件、数据洞察导出的 CSV，都能保存到手机或交给系统分享。',
+    icon: 'chart',
+    title: '联系人、知识库、数据洞察',
+    text: '联系人资料与发起会话、知识库文章的原生阅读与编辑、7/30/90 天数据趋势图，以及自动化与快捷回复管理都在掌上完成。',
   },
   {
     icon: 'globe',
     title: '自定义服务器地址',
-    text: '自托管或内网部署？在客户端里填自己的站点地址（http / https）即可连接，随时切换。',
+    text: '自托管或内网部署？登录页和「我的 → 服务器地址」都能填自己的站点地址（http / https），切换后重新登录即可连接。',
   },
 ];
 
@@ -52,12 +52,12 @@ const STEPS = {
   android: [
     { title: '下载 APK', text: '点击上方按钮保存 moos-desk-android.apk 到手机。' },
     { title: '允许安装', text: '打开文件时若提示「禁止安装未知来源应用」，在系统设置里为浏览器或文件管理器放行。' },
-    { title: '登录工作台', text: '首次打开会载入默认站点；点右侧悬浮齿轮（或长按页面顶部左侧）即可改成自己的服务器地址。' },
+    { title: '登录工作台', text: '首次打开在登录页确认服务器地址（可改成自己的站点）、选择工作区后登录；之后可在「我的 → 服务器地址」随时更换。' },
   ],
   ios: [
     { title: '下载 IPA', text: '点击上方按钮保存 MoosDesk-iOS-unsigned.ipa（当前为未签名包）。' },
     { title: '用自签工具安装', text: '通过 AltStore、Sideloadly、爱思助手、TrollStore 等工具使用自己的 Apple ID 签名并安装到设备。' },
-    { title: '信任并打开', text: '安装完成后在「设置 → 通用 → VPN 与设备管理」信任对应证书；首次打开会弹出服务器配置页，可直接填自己的地址（之后点右上角齿轮或长按顶部标题可改）。' },
+    { title: '信任并打开', text: '安装完成后在「设置 → 通用 → VPN 与设备管理」信任对应证书；首次打开在登录页填写服务器地址、选择工作区即可。' },
   ],
 };
 
@@ -67,8 +67,8 @@ const FAQS = [
     a: '正式签名需要 Apple 开发者账号（每年 99 美元）、macOS 与 Xcode，且需要应用审核才能上 App Store。自托管项目没有这些条件，所以这里提供未签名包，你用自签工具配合自己的 Apple ID 就能安装到个人设备。若团队有企业证书，也可以用它重新签名后内部分发。',
   },
   {
-    q: '打开后空白、提示无法连接？',
-    a: '先确认手机能访问 https://moos.rust.eu.org（或你自己的站点地址）。如果是内网地址，请确认手机与服务器在同一网络、地址包含 http:// 或 https:// 以及端口号（例如 http://192.168.1.10:4310）。客户端设置里可以随时更换服务器地址。',
+    q: '登录时提示无法连接服务器？',
+    a: '先确认手机能访问 https://moos.rust.eu.org（或你自己的站点地址）。如果是内网地址，请确认手机与服务器在同一网络、地址包含 http:// 或 https:// 以及端口号（例如 http://192.168.1.10:4310）。登录页和「我的 → 服务器地址」都能随时修改地址。',
   },
   {
     q: '换手机或升级版本怎么更新？',
@@ -76,11 +76,11 @@ const FAQS = [
   },
   {
     q: '会收到推送通知吗？',
-    a: '目前客户端没有接入 APNs / FCM 推送：应用在前台时会照常显示会话与提醒，离开应用后不会弹系统通知。需要随时响铃请把站点在手机浏览器里添加到主屏幕并开启浏览器网页通知，或等待后续版本接入推送。',
+    a: '客户端内置 MOSS PUSH 消息推送：Android 登录后自动建立推送通道，有新访客消息时在系统通知栏提醒，点击直达对应会话（需允许通知权限，系统省电策略可能延迟到达）；iOS 支持 APNs 注册与前台提醒，但未签名 IPA 不含推送权限，后台通知需用带推送权限的证书重签并在服务端配置 APNs。可在「我的 → 通知」里开关推送或发送测试通知。',
   },
   {
     q: '客户端和网页版功能有区别吗？',
-    a: '客户端加载的就是同一个 Moss Desk 工作台，账号、会话、知识库、自动化与统计都实时同步；区别只在原生外壳带来的安装体验、文件选择、下载与自定义服务器地址。',
+    a: '客户端是独立实现的原生 App，覆盖日常客服工作台：会话收发、联系人、知识库、自动化、数据洞察与设置，数据与网页端实时同步。站点管理、访客聊天组件嵌入、品牌商城演示等面向站点配置与访客的页面仍在网页端使用，需要时用浏览器打开工作台即可。',
   },
 ];
 
@@ -218,11 +218,12 @@ export default function DownloadPage() {
             <em>装进口袋。</em>
           </h1>
           <p className="dl-hero__lead">
-            为 Moss Desk 打造的原生外壳：Android 用 APK，iOS 用 IPA。登录后直接接上你的工作区，
-            会话、知识库、快捷回复与实时消息都在同一个界面里。
+            为 Moss Desk 打造的完全原生 App：Android 用 APK，iOS 用 IPA，不再加载网页。登录后直接接上你的工作区，
+            会话、联系人、知识库、数据洞察与实时消息都在同一套原生界面里。
           </p>
           <div className="dl-hero__meta">
             <span><Icon name="layers" size={13} />版本 {data?.version || '1.0.0'}</span>
+            <span><Icon name="message" size={13} />原生界面，不加载网页</span>
             <span><Icon name="shield" size={13} />数据仍保存在你自己的服务器</span>
             <span><Icon name="refresh" size={13} />与网页端实时同步</span>
           </div>
@@ -309,8 +310,8 @@ export default function DownloadPage() {
         <section className="dl-features" aria-labelledby="dl-features-title">
           <div className="dl-section-head">
             <span className="dl-section-head__kicker"><i aria-hidden="true" />客户端能做什么</span>
-            <h2 id="dl-features-title">不只是把网页套一层壳</h2>
-            <p>在手机上与访客对话，最常卡住的是选文件、下载附件和连自己的服务器——这三件事我们都用原生能力补齐了。</p>
+            <h2 id="dl-features-title">不是网页套壳，是真正原生</h2>
+            <p>不是在浏览器里套一个外壳，而是用 Android 原生 View 与 iOS UIKit 重写的完整客服工作台：会话、联系人、知识库、自动化、数据洞察与设置都能在手机上完成，文件选择、附件下载、推送与服务器地址也都按系统原生方式实现。</p>
           </div>
           <div className="dl-features__grid">
             {FEATURES.map((item) => (
@@ -359,7 +360,7 @@ export default function DownloadPage() {
             <span className="dl-note__icon"><Icon name="info" size={16} /></span>
             <p>
               <strong>关于正式分发：</strong>Android 可用自己的发布密钥重新签名后分发；iOS 上架 App Store 需要 macOS + Xcode、Apple 开发者账号并通过审核，
-              当前 IPA 面向自用与团队内测。客户端只加载你配置的站点，不收集额外数据。
+              当前 IPA 面向自用与团队内测。客户端只连接并读写你配置的服务器，不收集额外数据。
             </p>
           </div>
         </section>

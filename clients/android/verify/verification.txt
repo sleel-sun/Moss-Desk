@@ -1,13 +1,23 @@
-# Moss Desk 客服 Android 构建与静态验证记录
-生成时间: 2026-12-29 00:30:42 CST
+# Moss Desk 客服 Android 原生客户端 — 构建与验证记录
+生成时间: 2026-12-29 15:02:00 CST（最终交付构建；模拟器验收见 §8）
 
-## 1. 产物
--rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness 174642 Dec 29 00:26 ../../public/downloads/moos-desk-android.apk
-d1cf5ba6c9a63b44857022276117656adc3fee46a6ed72f9b27dad4d64e55a9e  ../../public/downloads/moos-desk-android.apk
-d1cf5ba6c9a63b44857022276117656adc3fee46a6ed72f9b27dad4d64e55a9e  build/moos-desk-android.apk
-174642
+## 1. 最终产物（NATIVE APP v1，无 WebView）
+-rwxr-xr-x 1 fn-deepseek-harness fn-deepseek-harness 320937 Dec 29 15:02 /vol1/@appshare/fn-deepseek-harness/客服/public/downloads/moos-desk-android.apk
+c654ff56f7f5636baf28e97e600c519bcb12f792be1ddb25fcc2aff546fe42a4  /vol1/@appshare/fn-deepseek-harness/客服/public/downloads/moos-desk-android.apk
+c654ff56f7f5636baf28e97e600c519bcb12f792be1ddb25fcc2aff546fe42a4  /vol1/@appshare/fn-deepseek-harness/客服/clients/android/build/moos-desk-android.apk
+c654ff56f7f5636baf28e97e600c519bcb12f792be1ddb25fcc2aff546fe42a4  /vol1/@appshare/fn-deepseek-harness/客服/dist/downloads/moos-desk-android.apk
 
-## 2. aapt2 dump badging（节选）
+## 2. apksigner verify --verbose
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): true
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+
+## 3. aapt2 dump badging
 package: name='com.moosdesk.cs' versionCode='1' versionName='1.0.0' platformBuildVersionName='14' platformBuildVersionCode='34' compileSdkVersion='34' compileSdkVersionCodename='14'
 sdkVersion:'24'
 targetSdkVersion:'35'
@@ -16,83 +26,79 @@ uses-permission: name='android.permission.ACCESS_NETWORK_STATE'
 uses-permission: name='android.permission.POST_NOTIFICATIONS'
 uses-permission: name='android.permission.FOREGROUND_SERVICE'
 uses-permission: name='android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
-uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'
-uses-permission: name='android.permission.CAMERA'
-uses-permission: name='android.permission.RECORD_AUDIO'
 application-label:'Moss Desk 客服'
+application-icon-160:'res/mipmap-anydpi-v26/ic_launcher.xml'
+application-icon-240:'res/mipmap-anydpi-v26/ic_launcher.xml'
+application-icon-320:'res/mipmap-anydpi-v26/ic_launcher.xml'
+application-icon-480:'res/mipmap-anydpi-v26/ic_launcher.xml'
+application-icon-640:'res/mipmap-anydpi-v26/ic_launcher.xml'
+application-icon-65534:'res/mipmap-anydpi-v26/ic_launcher.xml'
+application: label='Moss Desk 客服' icon='res/mipmap-anydpi-v26/ic_launcher.xml'
 launchable-activity: name='com.moosdesk.cs.MainActivity'  label='' icon=''
+property: name='android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE' value='moss-desk-message-push' 
+feature-group: label=''
+  uses-feature-not-required: name='android.hardware.camera'
+  uses-feature-not-required: name='android.hardware.camera.autofocus'
+  uses-feature: name='android.hardware.faketouch'
+  uses-implied-feature: name='android.hardware.faketouch' reason='default feature for all apps'
+main
+other-services
+supports-screens: 'small' 'normal' 'large' 'xlarge'
+supports-any-density: 'true'
+locales: '--_--'
+densities: '160' '240' '320' '480' '640' '65534'
 
-## 3. aapt2 dump permissions
-package: com.moosdesk.cs
-uses-permission: name='android.permission.INTERNET'
-uses-permission: name='android.permission.ACCESS_NETWORK_STATE'
-uses-permission: name='android.permission.POST_NOTIFICATIONS'
-uses-permission: name='android.permission.FOREGROUND_SERVICE'
-uses-permission: name='android.permission.FOREGROUND_SERVICE_SPECIAL_USE'
-uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'
-uses-permission: name='android.permission.CAMERA'
-uses-permission: name='android.permission.RECORD_AUDIO'
-
-## 4. apksigner verify
-/vol1/@appshare/fn-deepseek-harness/pcr532-build/android-build/sdk/build-tools/34.0.0/apksigner: line 97: exec: java: not found
-
-## 5. APK 内容（unzip -l 摘要）
+## 4. unzip -l（核心项）
+     4876  1980-01-01 08:00   AndroidManifest.xml
+     2527  1980-01-01 08:00   res/mipmap-mdpi-v4/ic_launcher.png
+     2558  1980-01-01 08:00   res/mipmap-mdpi-v4/ic_launcher_foreground.png
+     2861  1980-01-01 08:00   res/mipmap-mdpi-v4/ic_launcher_round.png
+     4222  1980-01-01 08:00   res/mipmap-hdpi-v4/ic_launcher.png
+     4107  1980-01-01 08:00   res/mipmap-hdpi-v4/ic_launcher_foreground.png
+     4661  1980-01-01 08:00   res/mipmap-hdpi-v4/ic_launcher_round.png
+     5907  1980-01-01 08:00   res/mipmap-xhdpi-v4/ic_launcher.png
+     5486  1980-01-01 08:00   res/mipmap-xhdpi-v4/ic_launcher_foreground.png
+     6313  1980-01-01 08:00   res/mipmap-xhdpi-v4/ic_launcher_round.png
+     9030  1980-01-01 08:00   res/mipmap-xxhdpi-v4/ic_launcher.png
+     8326  1980-01-01 08:00   res/mipmap-xxhdpi-v4/ic_launcher_foreground.png
+     9577  1980-01-01 08:00   res/mipmap-xxhdpi-v4/ic_launcher_round.png
+    12081  1980-01-01 08:00   res/mipmap-xxxhdpi-v4/ic_launcher.png
     11371  1980-01-01 08:00   res/mipmap-xxxhdpi-v4/ic_launcher_foreground.png
     12919  1980-01-01 08:00   res/mipmap-xxxhdpi-v4/ic_launcher_round.png
       548  1980-01-01 08:00   res/mipmap-anydpi-v26/ic_launcher.xml
       548  1980-01-01 08:00   res/mipmap-anydpi-v26/ic_launcher_round.xml
-     4600  1980-01-01 08:00   resources.arsc
-      122  1980-01-01 08:00   assets/config.properties
-   106768  1980-01-01 08:00   classes.dex
-     3321  1980-01-01 08:00   META-INF/ANDROIDD.SF
+     8780  1980-01-01 08:00   resources.arsc
+   347516  1980-01-01 08:00   classes.dex
+     7322  1980-01-01 08:00   META-INF/ANDROIDD.SF
      1317  1980-01-01 08:00   META-INF/ANDROIDD.RSA
-     3194  1980-01-01 08:00   META-INF/MANIFEST.MF
----------                     -------
-   234872                     33 files
+     7195  1980-01-01 08:00   META-INF/MANIFEST.MF
 
-## 6. classes.dex 统计
-string_ids_size     : 1470
-type_ids_size       : 218
-method_ids_size     : 797
-class_defs_size     : 59
-6
-(上行=dex 中 Push* 类数量)
-  Class descriptor  : 'Lcom/moosdesk/cs/PushProtocol$Event;'
-  Class descriptor  : 'Lcom/moosdesk/cs/PushProtocol$SseParser;'
-  Class descriptor  : 'Lcom/moosdesk/cs/PushProtocol;'
-  Class descriptor  : 'Lcom/moosdesk/cs/PushService$1;'
-  Class descriptor  : 'Lcom/moosdesk/cs/PushService;'
-  Class descriptor  : 'Lcom/moosdesk/cs/PushStore;'
-  Class descriptor  : 'Lcom/moosdesk/cs/WebBridge$10;'
-  Class descriptor  : 'Lcom/moosdesk/cs/WebBridge$1;'
+## 5. 无 WebView 断言（dex/strings + 源码）
+PASS: no android/webkit/WebView or bridge markers in classes.dex
+PASS: no WebView/bridge references in Java/manifest/assets
 
-## 7. Manifest 推送声明（aapt2 dump xmltree 节选）
-        A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.permission.FOREGROUND_SERVICE" (Raw: "android.permission.FOREGROUND_SERVICE")
-        A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" (Raw: "android.permission.FOREGROUND_SERVICE_SPECIAL_USE")
-            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=true
-            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
-            A: http://schemas.android.com/apk/res/android:name(0x01010003)=".PushService" (Raw: ".PushService")
-            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
-            A: http://schemas.android.com/apk/res/android:foregroundServiceType(0x01010599)=0x40000000
-                A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" (Raw: "android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE")
-                A: http://schemas.android.com/apk/res/android:value(0x01010024)="moss-desk-message-push" (Raw: "moss-desk-message-push")
-            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=false
+## 6. 纯逻辑单测
+LogicTest: 178 passed, 0 failed
 
-## 8. 推送协议单测（纯 JVM）
+## 7. 推送协议单测
 PushProtocolTest: 80 passed, 0 failed
 
-## 9. 构建环境
-JAVA_HOME=/vol1/@appshare/fn-deepseek-harness/pcr532-build/android-build/jdk17 (bash 环境默认无 java)
-34.0.0
-android-34
+## 8. 最终交付构建 + 模拟器端到端验收（2026-12-29 15:02，lead 复验）
 
-## 10. 模拟器冒烟（待补：见下）
+### 8.1 构建与单测（可复现）
+- `bash clients/android/build.sh` 退出码 0，产物 320,937 B，SHA-256 `c654ff56f7f5636baf28e97e600c519bcb12f792be1ddb25fcc2aff546fe42a4`（连续两次构建哈希一致，构建确定性）。
+- 构建脚本自带 `no-webview: OK（classes.dex 无 android.webkit / WebView / JS 桥引用）`。
+- `run_logic_tests.sh`: LogicTest 178 passed, 0 failed；`run_push_tests.sh`: PushProtocolTest 80 passed, 0 failed。
+- `public/downloads/` 与 `dist/downloads/` 同步为同一文件；4310 正式服务 `/api/public/clients` 返回 size=320937、sha256=c654ff56…（实时 stat）。
 
-## 10. 模拟器冒烟（aosp_atd android-34 x86_64，AVD pcr532_avd，软件 TCG 模拟，无 KVM，系统负载高）
-- adb install -r public/downloads/moos-desk-android.apk: Success
-- dumpsys package com.moosdesk.cs: versionCode=1 versionName=1.0.0 minSdk=24 targetSdk=35；FOREGROUND_SERVICE / FOREGROUND_SERVICE_SPECIAL_USE / INTERNET / ACCESS_NETWORK_STATE granted=true；POST_NOTIFICATIONS/CAMERA/RECORD_AUDIO granted=false（运行时权限，待用户授权）
-- 冷启动带深链: am start -W -n com.moosdesk.cs/.MainActivity --es conversation_id conv-test-123 → topResumedActivity=com.moosdesk.cs/.MainActivity（无崩溃，logcat 无 FATAL EXCEPTION；WebView sandboxed 进程正常拉起）
-- 热启动再次投递深链: am start -n com.moosdesk.cs/.MainActivity --es conversation_id conv-second-456 → 系统提示 "intent has been delivered to currently running top-most instance"（singleTask → onNewIntent 路径），topResumedActivity 不变，无崩溃
-- 通知通道已创建（dumpsys notification --noredact）：mId='moss_push' 消息推送服务 mImportance=2(LOW)、mId='moss_downloads' 下载与文件 mImportance=2(LOW)、mId='moss_messages' 新消息提醒 mImportance=4(HIGH)
-- 服务未导出验证: am start-foreground-service -n com.moosdesk.cs/.PushService → "Error: Requires permission not exported from uid 10109"（::exported=false 生效，外部进程无法拉起推送服务）
-- 未验证（环境所限）: ① PushService 端到端（需 Web 端登录 + 服务端 /api/client/push/* + SSE 长连接；模拟器无 KVM 且系统 ANR 弹窗，无法跑完整登录流程）；② 通知栏弹出与点击深链（ATD 镜像无 SystemUI）；③ Android 14+ 真机上的 specialUse 前台服务运行时行为（已通过 Manifest/xmltree/安装后权限 granted 静态核对）。协议解析与决策逻辑由 verify/PushProtocolTest.java 的 80 条断言覆盖。
+### 8.2 模拟器端到端（AVD `pcr532_avd` x86_64 ATD android-34，无 SystemUI；临时服务 `MOSS_DATA_DIR=/tmp/smoke-native-data PORT=4359`，演示账号 lin@wildway.coffee / wildway123）
+- 安装与登录：`adb install -r` 成功；登录页可改服务器地址（http://10.0.2.2:4359）、演示账号「填入账号」一键填充、登录进入工作区（野径咖啡），无 FATAL/AndroidRuntime 崩溃。
+- 收件箱：`会话` 页计数（全部 15 / 我的 2 / 未读 6 / 已解决 2）、筛选、搜索、会话行点击进入详情。
+- 会话详情：移除打开会话后拦截点击的旧 `stateScroll` 覆盖层（`ConversationScreen`）后，消息气泡、输入框、内部备注、快捷回复、AI 助手、状态/优先级/负责人/标签/星标操作与深链均正常；`MoosPush`/`MoosTap` 调试日志已移除。
+- 联系人：列表、详情、编辑保存后返回刷新（修复 `ContactDetailScreen` 缺少 `onShow()` 导致编辑后详情旧电话残留）、新建、发起会话。
+- 知识库：列表、文章详情（原生 Markdown 渲染）、新建、编辑、保存草稿/发布、删除确认。
+- 数据洞察：7/30/90 天切换、KPI/环比、原生趋势图/柱状图、渠道/话题/团队。
+- 我的/设置：团队成员（只读）、自动化（列表/启停/模板新建）、快捷回复管理（新增/删除）、编辑资料（保存后头部刷新；测试后 DB 已还原为「林可」）、修改密码页、服务器地址页、退出登录二次确认 → 弹窗「退出登录/取消」→ 确认后回到登录页；重新登录成功且推送自动重连。
+- 推送（MOSS PUSH v1）：Me 页「发送测试通知」→ 系统通知 id=6000（Moss Desk 推送测试）到达；开关关闭/重新连接/再次开启均生效（修复 `PushStore.clearConfig` 清掉 `pushEnabled`/`deviceKey` 导致无法再次开启的缺陷：登出/关闭保留 deviceKey 与可见偏好）；切后台发送真实访客消息（`POST /api/public/widget/wildway/messages` token `vst_ac33bc24005f`，会话 `cv_88f08f508784`）→ 收到通知 id=6370（channel=moss_messages，「新消息 · 推送测试访客 / push e2e 1450 from visitor」），`push_devices.last_stream_at` 更新、`lastSeq=6` 持久化、前台在查看该会话时不重复打扰。
+- 通知点击深链：ATD 镜像 SystemUI 为 `com.android.fakesystemapp`（无真实通知栏），故以等价方式验证冷启动深链：`adb shell am force-stop com.moosdesk.cs; am start -n com.moosdesk.cs/.MainActivity --es conversation_id cv_88f08f508784` → 启动 8s 后 UI dump 显示会话「推送测试访客」及消息「push e2e 1450 from visitor」与「回复访客」输入区，`Notifications.pushIntent` 使用 `conversation_id` extra 与 `MainActivity.handleIntent` 读取一致。
+- 证据：`docs/qa-evidence/android/`（`native-*.png/.xml`、`screenshots/`、`xml/`）；已知限制：ATD 无 SystemUI，通知栏点击/投屏截图不可用，相机/相册/系统文件选择器与真机后台保活未在实机验证。

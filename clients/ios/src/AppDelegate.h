@@ -2,10 +2,10 @@
 //  AppDelegate.h
 //  MossDesk
 //
-//  App entry point. The whole app is a single WebViewController window; no
-//  scenes, no storyboards (keeps the build a plain clang invocation on Linux).
-//  Also the UNUserNotificationCenter delegate for MOSS PUSH v1 (APNs device
-//  token registration, foreground presentation, notification taps).
+//  App entry point: single window, no scenes, no storyboards (keeps the build a
+//  plain clang invocation on Linux). Owns the root switch between the launch /
+//  auto-login screen, the native login flow and the five-tab workbench, and is
+//  the UNUserNotificationCenter delegate for MOSS PUSH v1 / APNs.
 //
 
 #import <UIKit/UIKit.h>

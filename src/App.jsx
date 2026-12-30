@@ -7,6 +7,7 @@ import Logo, { LogoMark } from './components/Logo.jsx';
 import Icon from './components/Icon.jsx';
 import { Avatar, ToastHost, ConfirmHost, useClickOutside } from './components/ui.jsx';
 import Inbox from './pages/Inbox.jsx';
+import Orders from './pages/Orders.jsx';
 import Contacts from './pages/Contacts.jsx';
 import KnowledgeBase from './pages/KnowledgeBase.jsx';
 import Automations from './pages/Automations.jsx';
@@ -64,6 +65,7 @@ function visitorNoticePayload(payload = {}) {
 
 const PAGE_META = {
   '/': { key: 'inbox', label: '收件箱' },
+  '/orders': { key: 'orders', label: '订单' },
   '/contacts': { key: 'contacts', label: '联系人' },
   '/kb': { key: 'kb', label: '知识库' },
   '/automations': { key: 'automations', label: '自动化' },
@@ -73,6 +75,7 @@ const PAGE_META = {
 
 const NAV = [
   { to: '/', key: 'inbox', label: '收件箱', icon: 'inbox', badgeKey: 'unread' },
+  { to: '/orders', key: 'orders', label: '订单', icon: 'cart' },
   { to: '/contacts', key: 'contacts', label: '联系人', icon: 'users' },
   { to: '/kb', key: 'kb', label: '知识库', icon: 'book' },
   { to: '/automations', key: 'automations', label: '自动化', icon: 'bolt' },
@@ -503,6 +506,17 @@ function AdminApp({ path }) {
         if (ownerId && mine && ownerId !== mine) return;
         scheduleReload();
       },
+      'products.updated': (payload = {}) => {
+        if (!Array.isArray(payload?.products)) return;
+        setBoot((prev) => (prev ? { ...prev, products: payload.products } : prev));
+      },
+      'order.paid': (payload = {}) => {
+        // Ypay 确认到账后服务端广播：聊天卡片由 conversation.updated 刷新，
+        // 订单页监听本事件做实时刷新。
+        try {
+          window.dispatchEvent(new CustomEvent('moss:order-paid', { detail: payload?.order || payload || {} }));
+        } catch { /* ignore */ }
+      },
     }, { onStatus: setLive });
   }, [hasBoot, load, scheduleReload, upsertConversation]);
 
@@ -580,6 +594,7 @@ function AdminApp({ path }) {
             <Topbar label={known?.label || ''} live={live} user={currentUser} tenantName={tenantName} siteKey={siteKey} />
             <div className="page-scroll">
               {page === 'contacts' && <Contacts boot={boot} setBoot={setBoot} onOpenConversation={(id) => { setPending('conversation', id); navigate('/'); window.dispatchEvent(new CustomEvent('moss:open-conversation', { detail: { id } })); }} />}
+              {page === 'orders' && <Orders boot={boot} onOpenConversation={(id) => { setPending('conversation', id); navigate('/'); window.dispatchEvent(new CustomEvent('moss:open-conversation', { detail: { id } })); }} />}
               {page === 'kb' && <KnowledgeBase boot={boot} setBoot={setBoot} />}
               {page === 'automations' && <Automations boot={boot} setBoot={setBoot} />}
               {page === 'analytics' && <Analytics />}
@@ -600,14 +615,6 @@ function AdminApp({ path }) {
 
 /* ============================== public routes ============================== */
 
-/** `/widget/:key` → `/site/:key`（整页 replace，避免历史记录里留下重定向页）。 */
-function WidgetRedirect({ siteKey }) {
-  useEffect(() => {
-    window.location.replace(siteHrefFor(siteKey));
-  }, [siteKey]);
-  return <LoadingScreen />;
-}
-
 function Root() {
   const { path } = useRouter();
   const rawPath = path || '/';
@@ -617,11 +624,11 @@ function Root() {
   const siteMatch = matchPath('/site/:key', cleanPath);
   const payMatch = matchPath('/pay/:orderNo', cleanPath);
   const embedMatch = matchPath('/embed/:key', cleanPath);
-  const widgetRedirectMatch = matchPath('/widget/:key', cleanPath);
+  const widgetPreviewMatch = matchPath('/widget/:key', cleanPath);
 
   const isEmbed = Boolean(embedMatch);
   // 独立页 `/widget` 与 `/widget/:key` 需要页面滚动（Site 自己管理 is-site）
-  const isWidgetStandalone = cleanPath === '/widget' || Boolean(widgetRedirectMatch);
+  const isWidgetStandalone = cleanPath === '/widget' || Boolean(widgetPreviewMatch);
 
   useLayoutEffect(() => {
     if (!isEmbed) return undefined;
@@ -642,8 +649,8 @@ function Root() {
   if (siteMatch) return <><Site slug={siteMatch.key} /><ToastHost /></>;
   if (payMatch) return <><CheckoutPage orderNo={payMatch.orderNo} /><ToastHost /></>;
   if (embedMatch) return <EmbedPage siteKey={embedMatch.key} />;
-  if (widgetRedirectMatch) return <WidgetRedirect siteKey={widgetRedirectMatch.key} />;
   if (cleanPath === '/widget') return <><WidgetPreview /><ToastHost /></>;
+  if (widgetPreviewMatch) return <><WidgetPreview siteKey={widgetPreviewMatch.key} /><ToastHost /></>;
   if (cleanPath === '/onboarding') return <><OnboardingPage /><ToastHost /></>;
   if (cleanPath === '/download') return <DownloadPage />;
   return <AdminApp path={cleanPath} />;

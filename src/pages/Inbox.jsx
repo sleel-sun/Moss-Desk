@@ -7,11 +7,14 @@ import {
   relativeTime, formatClock, formatShortDate, formatFullDate, dayDivider,
 } from '../lib/format.js';
 import Icon from '../components/Icon.jsx';
+import OrderMessageCard from '../components/OrderMessageCard.jsx';
+import ProductOrderModal from '../components/ProductOrderModal.jsx';
 import {
   Avatar, ChannelIcon, StatusBadge, Modal, EmptyState, useClickOutside,
 } from '../components/ui.jsx';
 import '../styles/inbox-attachments.css';
 import '../styles/inbox-sites.css';
+import '../styles/inbox-orders.css';
 
 const FILTERS = [
   { key: 'all', label: '未解决' },
@@ -247,6 +250,7 @@ function MessageBubble({ message, showAvatar, isLast, contact, team, onOpenArtic
   const m = message;
   const author = team.find((t) => t.id === m.author_id) || team.find((t) => t.name === m.author_name);
   const automated = m.meta?.automated;
+  const orderMeta = m.meta?.type === 'order' ? m.meta : null;
   const avatarName = m.author_type === 'visitor' ? contact?.name : m.author_type === 'agent' ? m.author_name : '';
   const avatarColor = m.author_type === 'visitor' ? contact?.avatar_color : (author?.color || (m.author_id === 'bot' ? '#D98E63' : '#2F6351'));
   const hasAttachments = (Array.isArray(m.meta?.attachments) && m.meta.attachments.length > 0) || Boolean(m.meta?.image);
@@ -286,15 +290,19 @@ function MessageBubble({ message, showAvatar, isLast, contact, team, onOpenArtic
             {m.author_type === 'visitor' && contact?.company && <span className="msg__meta-company">{contact.company}</span>}
           </div>
         )}
-        <div className={`msg__bubble ${!m.body && hasAttachments ? 'msg__bubble--media' : ''}`}>
-          {m.body && <p>{m.body}</p>}
-          <MessageAttachments
-            attachments={m.meta?.attachments}
-            legacyImage={m.meta?.image}
-            legacyImageAlt={m.meta?.imageAlt}
-            hasBody={Boolean(m.body)}
-          />
-        </div>
+        {orderMeta ? (
+          <OrderMessageCard meta={orderMeta} />
+        ) : (
+          <div className={`msg__bubble ${!m.body && hasAttachments ? 'msg__bubble--media' : ''}`}>
+            {m.body && <p>{m.body}</p>}
+            <MessageAttachments
+              attachments={m.meta?.attachments}
+              legacyImage={m.meta?.image}
+              legacyImageAlt={m.meta?.imageAlt}
+              hasBody={Boolean(m.body)}
+            />
+          </div>
+        )}
         {(isLast || hasAttachments) && (
           <div className="msg__time">
             {formatClock(m.created_at)}
@@ -313,7 +321,10 @@ export default function Inbox({ boot, setBoot, currentUser, upsertConversation }
   const team = boot.team || [];
   const contacts = boot.contacts || [];
   const canned = boot.canned || [];
+  const products = Array.isArray(boot.products) ? boot.products : [];
   const articles = boot.articles || [];
+  const billingSettings = boot.settings?.billing || {};
+  const paymentReady = billingSettings.enabled !== false && billingSettings.ypayConfigured === true;
   const websites = useMemo(
     () => (Array.isArray(boot.websites) ? boot.websites.filter((w) => w && w.id) : []),
     [boot.websites],
@@ -342,6 +353,7 @@ export default function Inbox({ boot, setBoot, currentUser, upsertConversation }
   const [tagOpen, setTagOpen] = useState(false);
   const [tagValue, setTagValue] = useState('');
   const [newOpen, setNewOpen] = useState(false);
+  const [orderOpen, setOrderOpen] = useState(false);
   const [newSearch, setNewSearch] = useState('');
   const [newSubject, setNewSubject] = useState('');
   const [pickedContact, setPickedContact] = useState(null);
@@ -778,6 +790,41 @@ export default function Inbox({ boot, setBoot, currentUser, upsertConversation }
     navigate('/kb');
   };
 
+  // ---- product orders ---------------------------------------------------------
+  const openOrderModal = () => {
+    if (!selectedId || sending) return;
+    if (mode === 'note') setMode('reply');
+    setPopover(null);
+    setOrderOpen(true);
+  };
+
+  // `/api/products?conversationId=` returns only the products of the conversation's
+  // website. Merge that site's slice back into the full catalog so other pages
+  // (e.g. 设置 → 商品与价格) keep every website's products.
+  const handleOrderProducts = useCallback((next, siteId = null) => {
+    if (!Array.isArray(next)) return;
+    setBoot((prev) => {
+      if (!prev) return prev;
+      if (!siteId) return { ...prev, products: next };
+      const incomingIds = new Set(next.map((p) => p?.id).filter(Boolean));
+      const kept = (Array.isArray(prev.products) ? prev.products : []).filter(
+        (p) => p && p.siteId !== siteId && !incomingIds.has(p.id),
+      );
+      return { ...prev, products: [...kept, ...next] };
+    });
+  }, [setBoot]);
+
+  const handleOrderSent = (res) => {
+    if (res?.conversation) upsertConversation(res.conversation);
+    setOrderOpen(false);
+    toast(res?.orderNo ? `商品订单 ${res.orderNo} 已发送给客户` : '商品订单已发送给客户');
+  };
+
+  const goSettingsTab = (tab) => {
+    setOrderOpen(false);
+    navigate(`/settings?tab=${tab}`);
+  };
+
   // ---- new conversation ------------------------------------------------------
   const openNewModal = () => {
     setNewOpen(true);
@@ -1145,6 +1192,15 @@ export default function Inbox({ boot, setBoot, currentUser, upsertConversation }
                         aria-expanded={popover === 'canned'}
                       >
                         <Icon name="bolt" size={13} /> 快捷回复
+                      </button>
+                      <button
+                        type="button"
+                        className="tool-btn composer__order"
+                        onClick={openOrderModal}
+                        disabled={!selectedId || sending}
+                        title="选择商品并发送订单给客户，客户可直接通过 Ypay 支付"
+                      >
+                        <Icon name="cart" size={13} /> 商品订单
                       </button>
                       <button
                         type="button"
@@ -1579,6 +1635,20 @@ export default function Inbox({ boot, setBoot, currentUser, upsertConversation }
           </div>
         </div>
       </Modal>
+
+      {/* ============ product order modal ============ */}
+      <ProductOrderModal
+        open={orderOpen}
+        onClose={() => setOrderOpen(false)}
+        conversation={selected}
+        products={products}
+        websites={websites}
+        paymentReady={paymentReady}
+        onGoSettings={() => goSettingsTab('billing')}
+        onGoProducts={() => goSettingsTab('products')}
+        onProducts={handleOrderProducts}
+        onSent={handleOrderSent}
+      />
     </div>
   );
 }

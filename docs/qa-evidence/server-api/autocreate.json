@@ -1,0 +1,1 @@
+{"automation":{"id":"au_c62b928059ab","name":"QA 自动化","description":"客户咨询缺货商品后，在到货时自动发送提醒与购买链接。","trigger":"客户咨询的商品恢复库存","steps":[{"type":"trigger","label":"商品库存从 0 变为可售"},{"type":"message","label":"发送到货提醒与购买链接"},{"type":"tag","label":"标记为「到货已通知」"}],"active":true,"runs":0,"conversion":0,"icon":"bell"}}

@@ -1,19 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#F6F4EF</color>
-    <color name="surface">#FFFFFF</color>
-    <color name="surface_soft">#FBF9F4</color>
-    <color name="brand">#2F5D43</color>
-    <color name="brand_dark">#1B4034</color>
-    <color name="brand_soft">#E8F0EA</color>
+    <!-- Moss Desk 原生设计令牌（与 docs/NATIVE_APP_CONTRACT.md §3 一致） -->
+    <color name="paper">#FBF9F4</color>
+    <color name="oat">#F3F0E8</color>
+    <color name="card">#FFFEFB</color>
     <color name="ink">#1B2A24</color>
-    <color name="muted">#6B7A72</color>
-    <color name="line">#E4E0D6</color>
-    <color name="line_strong">#CFC9BA</color>
-    <color name="danger">#C0483C</color>
+    <color name="ink2">#3B4A43</color>
+    <color name="ink3">#6E7A73</color>
+    <color name="ink4">#9AA39C</color>
+    <color name="forest">#16352B</color>
+    <color name="forest2">#1F4D3E</color>
+    <color name="forest_soft">#E5ECE6</color>
     <color name="coral">#E86745</color>
+    <color name="coral_soft">#F8E4DC</color>
     <color name="lime">#DDEB9B</color>
-    <color name="ic_launcher_bg">#2F5D43</color>
-    <color name="ripple_light">#33FFFFFF</color>
-    <color name="ripple_dark">#222F5D43</color>
+    <color name="gold">#B98B3E</color>
+    <color name="gold_soft">#F5ECD9</color>
+    <color name="red">#B8432E</color>
+    <color name="red_soft">#F6E2DD</color>
+    <color name="line">#DDD6C8</color>
+    <color name="line_soft">#ECE7DC</color>
+    <color name="white">#FFFFFF</color>
+    <color name="scrim">#66000000</color>
+    <color name="ripple_light">#1F16352B</color>
+    <color name="ripple_dark">#33FFFFFF</color>
+    <color name="ripple_coral">#33FFFFFF</color>
+
+    <!-- 兼容旧名称（启动窗口 / 推送前台通知） -->
+    <color name="bg">#FBF9F4</color>
+    <color name="brand">#16352B</color>
+    <color name="brand_dark">#16352B</color>
+    <color name="brand_soft">#E5ECE6</color>
+    <color name="surface">#FFFEFB</color>
+    <color name="surface_soft">#F3F0E8</color>
+    <color name="muted">#6E7A73</color>
+    <color name="line_strong">#DDD6C8</color>
+    <color name="danger">#B8432E</color>
+    <color name="ic_launcher_bg">#16352B</color>
 </resources>

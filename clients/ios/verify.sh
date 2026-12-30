@@ -34,10 +34,11 @@ echo "== bundle contents =="
 ls -la "$APP" | sed 's/^/[verify]   /'
 
 echo "== Info.plist =="
-python3 - "$APP" <<'PY'
+python3 - "$APP" "$SCRIPT_DIR" <<'PY'
 import os, plistlib, struct, sys
 
 app = sys.argv[1]
+src_dir = os.path.join(sys.argv[2], "src")
 plist_path = os.path.join(app, "Info.plist")
 with open(plist_path, "rb") as fh:
     info = plistlib.load(fh)
@@ -99,9 +100,12 @@ if minos != "15.0":
     sys.exit("[verify] FAIL: minos=%s (expected 15.0)" % minos)
 
 # --- linked frameworks (substitute for otool -L, which is not installed here) -----------
-for want in ("UIKit.framework", "WebKit.framework", "Foundation.framework", "UserNotifications.framework"):
+for want in ("UIKit.framework", "Foundation.framework", "UserNotifications.framework", "PhotosUI.framework", "QuickLook.framework"):
     if not any(want in d for d in dylibs):
         sys.exit("[verify] FAIL: %s not linked (dylibs=%s)" % (want, dylibs))
+for forbidden in ("WebKit.framework", "UIWebView", "WKWebView"):
+    if any(forbidden in d for d in dylibs):
+        sys.exit("[verify] FAIL: forbidden WebView framework linked (%s)" % forbidden)
 print("[verify] ok   linked dylibs (%d): %s" % (len(dylibs), ", ".join(
     os.path.basename(d).split(".framework")[0] if ".framework" in d else os.path.basename(d) for d in dylibs)))
 
@@ -197,22 +201,19 @@ if not os.access(exe_path, os.X_OK):
     sys.exit("[verify] FAIL: executable bit missing on %s" % exe)
 print("[verify] ok   executable bit set")
 
-# --- embedded bridge JS + defaults baked into the binary ----------------------------------
+# --- native implementation markers + defaults baked into the binary -----------------------
 with open(exe_path, "rb") as fh:
     blob = fh.read()
-for needle in (b"__MOOS_DESK_NATIVE__", b"moosApp", b"saveBase64", b"moos.rust.eu.org"):
+for needle in (b"moos.rust.eu.org", b"/api/auth/login", b"/api/conversations", b"/api/events"):
     if needle not in blob:
-        sys.exit("[verify] FAIL: binary does not contain %r (bridge JS / default URL not embedded?)" % needle)
-print("[verify] ok   embedded bridge JS + default server URL present in binary")
+        sys.exit("[verify] FAIL: binary does not contain %r (native API / default URL missing?)" % needle)
+for forbidden in (b"__MOOS_DESK_NATIVE__", b"moosApp", b"saveBase64", b"moos-bridge.js", b"WKWebView", b"UIWebView"):
+    if forbidden in blob:
+        sys.exit("[verify] FAIL: binary contains forbidden WebView/bridge marker %r" % forbidden)
+print("[verify] ok   native API markers + default server URL present; no WebView/bridge markers")
 
-# --- MOSS PUSH v1 (APNs + local fallback bridge actions / deep link) ----------------------
+# --- MOSS PUSH v1 (APNs + native deep link) ----------------------------------------------
 push_needles = [
-    b"pushStart",                       # JS bridge action
-    b"pushStop",                        # JS bridge action
-    b"pushForegroundNotify",            # JS bridge action (local fallback)
-    b"__mossNativePushState",           # state callback
-    b"mossOpenConversation",            # deep link
-    b"__mossPendingConversation",       # deep link fallback
     b"moosPushConfig",                  # NSUserDefaults key: push config
     b"moosPushPendingConversation",     # NSUserDefaults key: pending conversation
     b"/api/client/push/apns-token",     # APNs token upload endpoint
@@ -225,7 +226,26 @@ if missing_push:
 apns_env = "sandbox"
 if b"production" in blob and b"sandbox" not in blob:
     apns_env = "production"
-print("[verify] ok   MOSS PUSH v1 bridge actions / deep link / APNs upload present (apns env hint: %s)" % apns_env)
+print("[verify] ok   MOSS PUSH v1 native deep link / APNs upload present (apns env hint: %s)" % apns_env)
+
+# --- source + bundle no-WebView audit -----------------------------------------------------
+import glob, re
+sources = glob.glob(os.path.join(src_dir, "*.m"))
+bad_source = []
+pattern = re.compile(r"\b(WebView|WKWebView|UIWebView|WebKit|moos-bridge|moosApp)\b")
+for path in sources:
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        for lineno, line in enumerate(fh, 1):
+            if line.lstrip().startswith("//"):
+                continue
+            if pattern.search(line):
+                bad_source.append("%s:%d: %s" % (os.path.basename(path), lineno, line.strip()[:100]))
+if bad_source:
+    sys.exit("[verify] FAIL: WebView/bridge references in sources:\n%s" % "\n".join(bad_source[:20]))
+print("[verify] ok   %d native source files: no WebView/WebKit/bridge references" % len(sources))
+if any("moos-bridge.js" in name for name in os.listdir(app)):
+    sys.exit("[verify] FAIL: moos-bridge.js found in app bundle")
+print("[verify] ok   no moos-bridge.js in app bundle")
 
 # --- ad-hoc code signature (ldid) ---------------------------------------------------------
 # ldid -S appends a 0xFA DE 0C C0 (CSMAGIC_EMBEDDED_SIGNATURE) SuperBlob; without it the

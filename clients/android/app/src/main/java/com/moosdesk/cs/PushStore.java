@@ -10,8 +10,8 @@ import org.json.JSONObject;
  * 推送配置与状态持久化（SharedPreferences `moss_push`）：
  *  serverUrl / token / deviceKey / deviceId / lastSeq / uiActive / viewing。
  *
- * 由 Web 桥接 `MossNative.startPush(configJson)` 写入（见 {@link #applyConfig}），
- * PushService 读取并推进 lastSeq；`stopPush()` 清配置但保留 deviceKey（下次注册复用）。
+ * 由原生 {@link PushManager} 写入（见 {@link #applyConfig}），
+ * PushService 读取并推进 lastSeq；退出登录/停用通知时清配置但保留 deviceKey（下次注册复用）。
  */
 final class PushStore {
     static final String PREFS = "moss_push";
@@ -90,11 +90,14 @@ final class PushStore {
                 .apply();
     }
 
-    /** 清除推送配置与状态，保留 deviceKey（stopPush / 401/403 后不再重试）。 */
+    /** 清除推送配置与状态，保留 deviceKey 与通知开关（stopPush / 401/403 后不再重试）。 */
     static void clearConfig(Context ctx) {
         SharedPreferences sp = prefs(ctx);
         String keepKey = sp.getString(K_DEVICE_KEY, "");
-        sp.edit().clear().putString(K_DEVICE_KEY, keepKey).apply();
+        // PushManager 的 pushEnabled 也存在同一个 moss_push 文件里：clear() 会连开关一起抹掉，
+        // 导致关闭通知后再点开关读到默认值 true 而无法重新开启，这里必须一并保留。
+        boolean keepEnabled = sp.getBoolean("pushEnabled", true);
+        sp.edit().clear().putString(K_DEVICE_KEY, keepKey).putBoolean("pushEnabled", keepEnabled).apply();
     }
 
     /**

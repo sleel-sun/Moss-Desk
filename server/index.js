@@ -28,6 +28,12 @@ import { saveUpload, readUpload, bindAttachments, parseMultipart, MAX_UPLOAD_BYT
 import {
   priceOrder, createStripeCheckout, retrieveStripeSession, verifyStripeWebhook, testStripeKey, isStripePaidStatus,
 } from './billing.js';
+import {
+  DEFAULT_YPAY_GATEWAY, YpayError, createYpayPayment, queryYpayPayment, verifyYpayCallback,
+  fetchPlatformPublicKey, normalizeGateway, publicKeyFingerprint, testYpayConnection,
+  validatePrivateKeyPem, validatePublicKeyPem,
+} from './ypay.js';
+import { chatOrderReturnUrl } from './return.js';
 import { AUTOMATION_TEMPLATES } from './seed.js';
 import {
   createPushService, buildVisitorPushBody, buildVisitorPushTitle, visitorDisplayName,
@@ -242,16 +248,56 @@ function requireAuth(ctx) {
 function publicBillingSettings(db, tenantId) {
   const raw = getSection(db, tenantId, 'billing');
   const enabled = raw.enabled !== false;
-  const hasSecret = Boolean(raw.secretKeyEnc || process.env.STRIPE_SECRET_KEY);
-  const sandbox = !enabled || !hasSecret;
+  // Stripe fields are kept for the existing store checkout; chat orders use Ypay.
+  const hasStripeSecret = Boolean(raw.secretKeyEnc || process.env.STRIPE_SECRET_KEY);
+  const ypayPid = cleanText(raw.ypayPid, 40);
+  const ypayGateway = cleanText(raw.ypayGateway, 200) || DEFAULT_YPAY_GATEWAY;
+  const ypayPrivateKeySet = Boolean(raw.ypayPrivateKeyEnc);
+  const ypayPlatformPublicKey = String(raw.ypayPlatformPublicKey || '').trim();
+  const ypayConfigured = Boolean(ypayPid && ypayPrivateKeySet && ypayPlatformPublicKey);
   return {
     enabled,
+    provider: 'ypay',
     currency: 'cny',
+    ypayConfigured,
+    ypayPid,
+    ypayGateway,
+    ypayMerchantName: cleanText(raw.ypayMerchantName, 80),
+    ypayPrivateKeySet,
+    ypayPlatformPublicKey,
+    ypayPlatformKeyFingerprint: ypayPlatformPublicKey ? publicKeyFingerprint(ypayPlatformPublicKey) : '',
+    // Legacy fields: the store storefront still falls back to sandbox when Stripe is absent.
     secretKeySet: Boolean(raw.secretKeyEnc),
     webhookSecretSet: Boolean(raw.webhookSecretEnc),
-    sandbox,
-    mode: sandbox ? 'sandbox' : 'stripe',
+    sandbox: !enabled || !hasStripeSecret,
+    mode: ypayConfigured ? 'ypay' : 'unconfigured',
   };
+}
+
+function getYpayConfig(db, tenantId) {
+  const raw = getSection(db, tenantId, 'billing');
+  let privateKey = '';
+  try { privateKey = raw.ypayPrivateKeyEnc ? decryptSecret(raw.ypayPrivateKeyEnc) : ''; } catch { privateKey = ''; }
+  return {
+    enabled: raw.enabled !== false,
+    pid: cleanText(raw.ypayPid, 40),
+    gateway: cleanText(raw.ypayGateway, 200) || DEFAULT_YPAY_GATEWAY,
+    merchantName: cleanText(raw.ypayMerchantName, 80),
+    privateKey,
+    platformPublicKey: String(raw.ypayPlatformPublicKey || '').trim(),
+  };
+}
+
+function isYpayConfigured(config) {
+  return Boolean(config.enabled && config.pid && config.privateKey && config.platformPublicKey);
+}
+
+/** Map a Ypay client failure to a user-facing HTTP error without leaking keys. */
+function ypayHttpError(err, fallback = 'Ypay 支付处理失败，请稍后重试') {
+  if (err instanceof YpayError) {
+    return hErr(err.status && err.status < 500 ? err.status : 502, err.message || fallback, err.code || 'YPAY_ERROR');
+  }
+  return hErr(502, fallback, 'YPAY_ERROR');
 }
 
 function getStripeConfig(db, tenantId) {
@@ -780,12 +826,37 @@ function hostMatchesDomain(origin, pattern) {
   return m[2] ? origin.port === m[2] : true;
 }
 
+/** Host[:port] this request was addressed to (honours the reverse proxy's X-Forwarded-Host). */
+function requestHostInfo(req) {
+  let raw = String(req.headers['x-forwarded-host'] || req.headers.host || '').trim();
+  if (!raw) return { hostname: '', port: '' };
+  raw = raw.split(',')[0].trim();
+  try {
+    const parsed = new URL(`http://${raw}`);
+    return { hostname: parsed.hostname.toLowerCase().replace(/\.+$/, ''), port: parsed.port || '' };
+  } catch {
+    return { hostname: '', port: '' };
+  }
+}
+
+/**
+ * Requests made by our own pages (/embed/:key iframe, /widget/:key preview, /site/:key) are
+ * same-origin with the API: browsers send our own host as Referer, not the host page that
+ * embedded the iframe. Those requests are always allowed — the embed page itself is gated
+ * by the whitelist below when it is loaded as an iframe from a third-party site.
+ */
+function isOwnOriginRequest(req, origin) {
+  const own = requestHostInfo(req);
+  return Boolean(own.hostname && origin.hostname && own.hostname === origin.hostname);
+}
+
 /** Empty whitelist = any website may embed; otherwise only listed hosts (and *.wildcard subdomains). */
 function isOriginAllowedForWebsite(website, req) {
   const patterns = parseDomainList(website?.domain);
   if (!patterns.length) return true;
   const origin = originHostInfo(req);
   if (!origin) return true;
+  if (isOwnOriginRequest(req, origin)) return true;
   return patterns.some((pattern) => hostMatchesDomain(origin, pattern));
 }
 
@@ -1021,6 +1092,117 @@ function tenantSiteIdOrNull(tenantId, raw) {
 // ---------------------------------------------------------------------------
 // Orders & payments
 // ---------------------------------------------------------------------------
+function serializeProduct(row) {
+  return {
+    id: row.id,
+    siteId: row.site_id || null,
+    name: row.name || '',
+    description: row.description || '',
+    priceCents: row.price_cents || 0,
+    currency: 'cny',
+    imageUrl: row.image_url || '',
+    active: Boolean(row.active),
+    sort: row.sort || 0,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function productRows(db, tenantId, { activeOnly = false, siteId = null } = {}) {
+  const where = ['tenant_id=?'];
+  const params = [tenantId];
+  if (activeOnly) where.push('active=1');
+  if (siteId) { where.push('site_id=?'); params.push(siteId); }
+  const rows = db.prepare(`SELECT * FROM products WHERE ${where.join(' AND ')} ORDER BY sort ASC, created_at ASC, rowid ASC`).all(...params);
+  return rows.map(serializeProduct);
+}
+
+/** A tenant's default website (created on demand); used for legacy rows and site-less chats. */
+function defaultWebsiteFor(tenantId) {
+  const sites = listWebsites(db, tenantId);
+  if (sites.length) return sites[0];
+  const tenant = getTenantById(db, tenantId);
+  return tenant ? ensureDefaultWebsite(db, tenant) : null;
+}
+
+/** The website an order belongs to: conversation → contact → default website. */
+function effectiveConversationSiteId(tenantId, convo, contact = null) {
+  if (convo?.site_id) {
+    const site = getWebsiteById(db, tenantId, convo.site_id);
+    if (site) return site.id;
+  }
+  const c = contact || (convo ? getContactRow(tenantId, convo.contact_id) : null);
+  if (c?.site_id) {
+    const site = getWebsiteById(db, tenantId, c.site_id);
+    if (site) return site.id;
+  }
+  return defaultWebsiteFor(tenantId)?.id || null;
+}
+
+/**
+ * Resolve a product's website binding. Products must belong to a website; with a single
+ * website (or the tenant default) we can infer it, with multiple websites the caller must
+ * choose one, so two websites can keep independent catalogs and prices.
+ */
+function resolveProductSiteId(tenantId, raw, { fallback = null, required = false } = {}) {
+  const rawId = cleanText(raw, 80);
+  if (rawId) {
+    const site = getWebsiteById(db, tenantId, rawId);
+    if (!site) throw hErr(400, '商品所属网站不存在，请重新选择网站', 'SITE_NOT_FOUND');
+    return site.id;
+  }
+  if (fallback) return fallback;
+  const sites = listWebsites(db, tenantId);
+  if (sites.length === 1) return sites[0].id;
+  if (!sites.length) {
+    const site = defaultWebsiteFor(tenantId);
+    if (site) return site.id;
+  }
+  if (required) throw hErr(400, '请选择商品所属网站', 'SITE_REQUIRED');
+  return null;
+}
+
+function normalizeProductInput(body, existing = null) {
+  const has = (key) => Object.prototype.hasOwnProperty.call(body, key);
+  const next = existing ? {
+    name: existing.name, description: existing.description || '', price_cents: existing.price_cents,
+    image_url: existing.image_url || '', active: existing.active, sort: existing.sort || 0,
+  } : { name: '', description: '', price_cents: 0, image_url: '', active: 1, sort: 0 };
+
+  if (!existing || has('name')) {
+    const name = cleanText(body.name, 60);
+    if (!name) throw hErr(400, '请填写商品名称', 'VALIDATION_ERROR');
+    next.name = name;
+  }
+  if (has('description')) next.description = cleanText(body.description, 300);
+  if (!existing || has('priceCents')) {
+    const priceCents = Number(body.priceCents);
+    if (!Number.isInteger(priceCents) || priceCents <= 0 || priceCents > 100000000) {
+      throw hErr(400, '商品价格需大于 0 且不超过 1,000,000 元', 'VALIDATION_ERROR');
+    }
+    next.price_cents = priceCents;
+  }
+  if (has('imageUrl')) {
+    const imageUrl = cleanText(body.imageUrl, 500);
+    if (imageUrl && !/^(https?:\/\/|\/)/i.test(imageUrl)) {
+      throw hErr(400, '商品图片地址需为 http(s) 链接或站内路径', 'VALIDATION_ERROR');
+    }
+    next.image_url = imageUrl;
+  }
+  if (has('active')) next.active = body.active === false || body.active === 0 || body.active === '0' ? 0 : 1;
+  if (has('sort')) {
+    const sort = Number(body.sort);
+    if (!Number.isInteger(sort) || sort < 0 || sort > 99999) throw hErr(400, '排序值需为 0 ~ 99999 的整数', 'VALIDATION_ERROR');
+    next.sort = sort;
+  }
+  return next;
+}
+
+function formatYuan(cents) {
+  const n = Number(cents) || 0;
+  return `${Math.floor(n / 100)}.${String(Math.abs(n) % 100).padStart(2, '0')}`;
+}
+
 function newOrderNo() {
   const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, '');
   for (let i = 0; i < 8; i += 1) {
@@ -1035,6 +1217,9 @@ function buildPublicOrder(db, row, req, tenant = null) {
   const items = parseJson(row.items, []) || [];
   const customer = parseJson(row.customer, {}) || {};
   const outbox = db.prepare("SELECT * FROM email_outbox WHERE tenant_id=? AND kind='order' AND ref_id=? ORDER BY rowid DESC LIMIT 1").get(row.tenant_id, row.order_no);
+  const siteRow = row.kind === 'chat' && row.site_key
+    ? db.prepare('SELECT domain FROM websites WHERE tenant_id=? AND key=?').get(row.tenant_id, row.site_key)
+    : null;
   return {
     id: row.id,
     orderNo: row.order_no,
@@ -1051,17 +1236,93 @@ function buildPublicOrder(db, row, req, tenant = null) {
     paidAt: row.paid_at || null,
     checkoutUrl: row.checkout_url || (row.provider === 'sandbox' ? `/pay/${row.order_no}` : ''),
     stripeSessionId: row.stripe_session_id || '',
+    ypayTradeNo: row.ypay_trade_no || '',
+    paidVia: row.paid_via || '',
     slug: row.site_key || owner?.slug || '',
     siteKey: row.site_key || '',
+    returnUrl: chatOrderReturnUrl({ domainField: siteRow?.domain || '' }),
     emailQueued: Boolean(outbox),
     emailConfigured: isEmailConfigured(getEmailConfig(db, row.tenant_id)),
   };
 }
 
-async function markOrderPaid(db, orderRow, req, { via = 'system' } = {}) {
+/** Visitor/admin-safe snapshot embedded in an order message card (no customer PII). */
+function orderMessageMeta(order) {
+  const snapshot = {
+    id: order.id,
+    orderNo: order.orderNo,
+    kind: order.kind,
+    provider: order.provider,
+    status: order.status,
+    amountCents: order.amountCents,
+    currency: order.currency || 'cny',
+    items: order.items || [],
+    createdAt: order.createdAt || null,
+    paidAt: order.paidAt || null,
+    checkoutUrl: order.checkoutUrl || '',
+  };
+  return {
+    type: 'order',
+    orderId: order.id,
+    orderNo: order.orderNo,
+    status: order.status,
+    amountCents: order.amountCents,
+    currency: order.currency || 'cny',
+    items: order.items || [],
+    paidAt: order.paidAt || null,
+    payUrl: order.checkoutUrl || '',
+    order: snapshot,
+  };
+}
+
+function findOrderMessageRow(tenantId, orderRow) {
+  if (!orderRow?.conversation_id) return null;
+  const rows = messagesFor(tenantId, orderRow.conversation_id);
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const meta = parseJson(rows[i].meta, {}) || {};
+    if (meta.type === 'order' && (meta.orderId === orderRow.id || meta.orderNo === orderRow.order_no)) return rows[i];
+  }
+  return null;
+}
+
+/**
+ * Refresh the order card's message meta after its state changes, then notify the admin
+ * inbox and (for chat orders) the visitor's widget. Returns the updated mapped message.
+ */
+function syncOrderMessage(tenantId, orderId, { emit = true } = {}) {
+  const row = db.prepare('SELECT * FROM orders WHERE tenant_id=? AND id=?').get(tenantId, orderId);
+  if (!row || !row.conversation_id) return null;
+  const msg = findOrderMessageRow(tenantId, row);
+  if (!msg) return null;
+  const order = buildPublicOrder(db, row, null);
+  const meta = { ...(parseJson(msg.meta, {}) || {}), ...orderMessageMeta(order) };
+  db.prepare('UPDATE messages SET meta=? WHERE id=? AND tenant_id=?').run(JSON.stringify(meta), msg.id, tenantId);
+  const updated = db.prepare('SELECT * FROM messages WHERE id=?').get(msg.id);
+  const mapped = mapMessage(updated);
+  if (emit) {
+    const conversation = getConversationPayload(tenantId, row.conversation_id);
+    if (conversation) {
+      emitAdmin(tenantId, 'conversation.updated', { conversationId: row.conversation_id, conversation });
+      if (row.contact_id) {
+        emitWidget(tenantId, row.contact_id, 'order.updated', { conversationId: row.conversation_id, message: mapped, conversation });
+      }
+    }
+  }
+  return mapped;
+}
+
+async function markOrderPaid(db, orderRow, req, { via = 'system', ypayTradeNo = '', ypayPid = '' } = {}) {
   if (!orderRow || orderRow.status === 'paid') return orderRow;
   const now = nowIso();
-  db.prepare("UPDATE orders SET status='paid', paid_at=?, updated_at=? WHERE id=? AND status!='paid'").run(now, now, orderRow.id);
+  db.prepare(`UPDATE orders SET status='paid', paid_at=?, updated_at=?, paid_via=?,
+      ypay_trade_no=CASE WHEN ?!='' THEN ? ELSE ypay_trade_no END,
+      ypay_pid=CASE WHEN ?!='' THEN ? ELSE ypay_pid END
+    WHERE id=? AND status!='paid'`).run(
+    now, now, via,
+    ypayTradeNo || '', ypayTradeNo || '',
+    ypayPid || '', ypayPid || '',
+    orderRow.id,
+  );
   const updated = db.prepare('SELECT * FROM orders WHERE id=?').get(orderRow.id);
   if (orderRow.status === 'paid') return updated;
   try {
@@ -1081,6 +1342,11 @@ async function markOrderPaid(db, orderRow, req, { via = 'system' } = {}) {
     emitAdmin(updated.tenant_id, 'order.paid', { order: publicOrder, via });
   } catch (err) {
     console.warn('[order] confirmation email failed:', err.message);
+  }
+  try {
+    syncOrderMessage(updated.tenant_id, updated.id);
+  } catch (err) {
+    console.warn('[order] message card update failed:', err.message);
   }
   return updated;
 }
@@ -1380,6 +1646,122 @@ route('POST', /^\/api\/tenants$/, async (ctx) => {
 });
 
 // ---- bootstrap & analytics ------------------------------------------------
+// ---- products (chat order catalog) ----------------------------------------
+route('GET', /^\/api\/products$/, async (ctx) => {
+  const auth = requireAuth(ctx);
+  const tid = auth.tenant.id;
+  let siteId = null;
+  const conversationId = cleanText(ctx.query.get('conversationId') || ctx.query.get('conversation_id'), 80);
+  if (conversationId) {
+    const convo = getConversationRow(tid, conversationId);
+    if (!convo) throw hErr(404, '对话不存在', 'CONVERSATION_NOT_FOUND');
+    siteId = effectiveConversationSiteId(tid, convo);
+  } else {
+    const rawSiteId = cleanText(ctx.query.get('siteId') || ctx.query.get('site_id'), 80);
+    if (rawSiteId) {
+      siteId = tenantSiteIdOrNull(tid, rawSiteId);
+      if (!siteId) throw hErr(404, '网站不存在', 'SITE_NOT_FOUND');
+    }
+  }
+  const site = siteId ? getWebsiteById(db, tid, siteId) : null;
+  return {
+    products: productRows(db, tid, { siteId }),
+    currency: 'cny',
+    siteId: site?.id || null,
+    site: site ? { id: site.id, key: site.key, name: site.name } : null,
+  };
+});
+
+route('POST', /^\/api\/products$/, async (ctx) => {
+  const auth = requireAuth(ctx);
+  const tid = auth.tenant.id;
+  const body = await readJsonBody(ctx.req);
+  const next = normalizeProductInput(body || {});
+  const siteId = resolveProductSiteId(tid, body.siteId ?? body.site_id, { required: true });
+  const id = newId('prd');
+  const now = nowIso();
+  db.prepare(`INSERT INTO products (id, tenant_id, site_id, name, description, price_cents, currency, image_url, active, sort, created_at, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    id, tid, siteId, next.name, next.description, next.price_cents, 'cny', next.image_url, next.active, next.sort, now, now,
+  );
+  const products = productRows(db, tid);
+  emitAdmin(tid, 'products.updated', { products });
+  ctx.status = 201;
+  return { product: products.find((p) => p.id === id), products };
+});
+
+route('PATCH', /^\/api\/products\/([^/]+)$/, async (ctx) => {
+  const auth = requireAuth(ctx);
+  const tid = auth.tenant.id;
+  const id = ctx.params[0];
+  const existing = db.prepare('SELECT * FROM products WHERE tenant_id=? AND id=?').get(tid, id);
+  if (!existing) throw hErr(404, '商品不存在', 'PRODUCT_NOT_FOUND');
+  const body = await readJsonBody(ctx.req);
+  const next = normalizeProductInput(body || {}, existing);
+  const currentSiteId = existing.site_id || defaultWebsiteFor(tid)?.id || null;
+  const siteId = (body.siteId !== undefined || body.site_id !== undefined)
+    ? resolveProductSiteId(tid, body.siteId ?? body.site_id, { fallback: currentSiteId, required: true })
+    : currentSiteId;
+  db.prepare(`UPDATE products SET site_id=?, name=?, description=?, price_cents=?, image_url=?, active=?, sort=?, updated_at=?
+    WHERE tenant_id=? AND id=?`).run(
+    siteId, next.name, next.description, next.price_cents, next.image_url, next.active, next.sort, nowIso(), tid, id,
+  );
+  const products = productRows(db, tid);
+  emitAdmin(tid, 'products.updated', { products });
+  return { product: products.find((p) => p.id === id), products };
+});
+
+route('DELETE', /^\/api\/products\/([^/]+)$/, async (ctx) => {
+  const auth = requireAuth(ctx);
+  const tid = auth.tenant.id;
+  const id = ctx.params[0];
+  const existing = db.prepare('SELECT * FROM products WHERE tenant_id=? AND id=?').get(tid, id);
+  if (!existing) throw hErr(404, '商品不存在', 'PRODUCT_NOT_FOUND');
+  db.prepare('DELETE FROM products WHERE tenant_id=? AND id=?').run(tid, id);
+  const products = productRows(db, tid);
+  emitAdmin(tid, 'products.updated', { products });
+  return { ok: true, products };
+});
+
+// ---- orders (admin view of chat/catalog orders) ---------------------------
+route('GET', /^\/api\/orders$/, async (ctx) => {
+  const auth = requireAuth(ctx);
+  const tid = auth.tenant.id;
+  const rawLimit = Number(ctx.query?.get?.('limit') || 50);
+  const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 50;
+  const statusFilter = cleanText(ctx.query?.get?.('status'), 20).toLowerCase();
+  const rows = db.prepare('SELECT * FROM orders WHERE tenant_id=? ORDER BY created_at DESC, rowid DESC').all(tid);
+  const counts = new Map();
+  let paidAmountCents = 0;
+  for (const row of rows) {
+    const key = String(row.status || 'pending').toLowerCase();
+    counts.set(key, (counts.get(key) || 0) + 1);
+    if (key === 'paid') paidAmountCents += Number(row.amount_cents) || 0;
+  }
+  const closedCount = [...counts.entries()]
+    .filter(([key]) => !['paid', 'pending'].includes(key))
+    .reduce((sum, [, count]) => sum + count, 0);
+  const summary = {
+    total: rows.length,
+    paid: counts.get('paid') || 0,
+    pending: counts.get('pending') || 0,
+    closed: closedCount,
+    paidAmountCents,
+  };
+  const wanted = rows.filter((row) => !statusFilter || String(row.status || '').toLowerCase() === statusFilter);
+  const orders = wanted.slice(0, limit).map((row) => {
+    const order = buildPublicOrder(db, row, ctx.req, auth.tenant);
+    return {
+      ...order,
+      conversationId: row.conversation_id || '',
+      contactId: row.contact_id || '',
+      paidVia: row.paid_via || '',
+      ypayPid: row.ypay_pid || '',
+    };
+  });
+  return { orders, summary, total: wanted.length, limit };
+});
+
 route('GET', /^\/api\/bootstrap$/, async (ctx) => {
   const auth = requireAuth(ctx);
   const tid = auth.tenant.id;
@@ -1407,6 +1789,7 @@ route('GET', /^\/api\/bootstrap$/, async (ctx) => {
     automations: automationRows(db, tid),
     automationTemplates: AUTOMATION_TEMPLATES,
     canned: cannedRows(db, tid),
+    products: productRows(db, tid),
     websites,
     seedVersion: SEED_VERSION,
   };
@@ -1647,6 +2030,112 @@ route('POST', /^\/api\/conversations\/([^/]+)\/messages$/, async (ctx) => {
   if (!internal) emitWidget(tid, convo.contact_id, 'message', { conversationId: id, message: map, conversation });
 
   return { message: map, conversation, email: emailMeta };
+});
+
+// ---- chat product orders (Ypay) -------------------------------------------
+route('POST', /^\/api\/conversations\/([^/]+)\/orders$/, async (ctx) => {
+  const auth = requireAuth(ctx);
+  const tid = auth.tenant.id;
+  const cid = ctx.params[0];
+  const convo = getConversationRow(tid, cid);
+  if (!convo) throw hErr(404, '对话不存在', 'CONVERSATION_NOT_FOUND');
+  const contact = getContactRow(tid, convo.contact_id);
+  if (!contact) throw hErr(400, '该对话缺少联系人，无法发送商品订单', 'CONTACT_NOT_FOUND');
+  // Products are bound to websites: a chat can only order from the catalog of the
+  // website the conversation belongs to (falling back to the tenant's default website).
+  const siteId = effectiveConversationSiteId(tid, convo, contact);
+  const body = await readJsonBody(ctx.req);
+  const rawItems = Array.isArray(body.items) ? body.items : [];
+  if (!rawItems.length) throw hErr(400, '请选择至少一件商品', 'VALIDATION_ERROR');
+  if (rawItems.length > 20) throw hErr(400, '一笔订单最多选择 20 种商品', 'VALIDATION_ERROR');
+
+  const config = getYpayConfig(db, tid);
+  if (!config.enabled) throw hErr(400, '在线收款已关闭，请先在「设置 → 支付」中启用', 'YPAY_DISABLED');
+  if (!isYpayConfigured(config)) {
+    throw hErr(400, '尚未完成 Ypay 收款配置，请先在「设置 → 支付」填写商户号、私钥并测试连接', 'YPAY_NOT_CONFIGURED');
+  }
+
+  // Read current prices server-side and snapshot them into the order; never trust a
+  // price sent by the browser, and keep history stable if the product is edited later.
+  const quantities = new Map();
+  for (const raw of rawItems) {
+    const productId = cleanText(raw?.productId ?? raw?.product_id ?? raw?.id, 80);
+    if (!productId) throw hErr(400, '商品条目缺少商品编号', 'VALIDATION_ERROR');
+    const qty = Number(raw?.qty ?? raw?.quantity ?? 1);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 99) throw hErr(400, '商品数量需为 1 ~ 99 的整数', 'VALIDATION_ERROR');
+    quantities.set(productId, (quantities.get(productId) || 0) + qty);
+  }
+  const items = [];
+  for (const [productId, qty] of quantities.entries()) {
+    const product = db.prepare('SELECT * FROM products WHERE tenant_id=? AND id=?').get(tid, productId);
+    if (!product) throw hErr(404, '商品不存在或已被删除', 'PRODUCT_NOT_FOUND');
+    if (!product.active) throw hErr(400, `商品「${product.name}」已下架，请重新选择`, 'PRODUCT_INACTIVE');
+    const productSiteId = product.site_id || defaultWebsiteFor(tid)?.id || null;
+    if (siteId && productSiteId && productSiteId !== siteId) {
+      throw hErr(400, `商品「${product.name}」不属于当前对话所在的网站，请重新选择`, 'PRODUCT_SITE_MISMATCH');
+    }
+    if (qty > 99) throw hErr(400, '同一商品数量最多 99 件', 'VALIDATION_ERROR');
+    items.push({
+      id: product.id, name: product.name, priceCents: product.price_cents, qty,
+      currency: 'cny', imageUrl: product.image_url || '',
+    });
+  }
+  const total = items.reduce((sum, item) => sum + item.priceCents * item.qty, 0);
+  if (!Number.isSafeInteger(total) || total <= 0 || total > 100000000) {
+    throw hErr(400, '订单金额超出在线支付限额，请调整商品数量', 'VALIDATION_ERROR');
+  }
+
+  const orderNo = newOrderNo();
+  const id = newId('ord');
+  const now = nowIso();
+  const website = siteId ? getWebsiteById(db, tid, siteId) : null;
+  const siteKey = website?.key || auth.tenant.slug || '';
+  const customer = {
+    name: contact.name || '客户',
+    email: contact.email || '',
+    phone: contact.phone || '',
+  };
+  db.prepare(`INSERT INTO orders (id, tenant_id, site_key, order_no, kind, plan, items, amount_cents, currency, status, provider,
+      customer, note, conversation_id, contact_id, ypay_pid, created_at, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    id, tid, siteKey, orderNo, 'chat', null, JSON.stringify(items), total, 'cny', 'pending', 'ypay',
+    JSON.stringify(customer), '', cid, convo.contact_id, config.pid, now, now,
+  );
+
+  const origin = publicOrigin(ctx.req);
+  let payment;
+  try {
+    payment = await createYpayPayment(config, {
+      outTradeNo: orderNo,
+      amountCents: total,
+      name: items.length > 1 ? `${items[0].name} 等${items.length}件` : items[0].name,
+      notifyUrl: `${origin}/api/webhooks/ypay`,
+      returnUrl: `${origin}/pay/${orderNo}?return=1`,
+    });
+  } catch (err) {
+    db.prepare('DELETE FROM orders WHERE id=?').run(id);
+    throw ypayHttpError(err, '创建 Ypay 支付失败，请稍后重试');
+  }
+  db.prepare('UPDATE orders SET checkout_url=?, ypay_trade_no=?, updated_at=? WHERE id=?')
+    .run(payment.payInfo, payment.tradeNo, nowIso(), id);
+  const row = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
+  const order = buildPublicOrder(db, row, ctx.req, getTenantById(db, tid));
+  const summary = items.map((item) => `${item.name} × ${item.qty}`).join('、');
+  const text = `商品订单 ${orderNo}\n${summary}\n合计 ¥${formatYuan(total)}`;
+  const messageRow = insertMessageRow({
+    tenantId: tid, conversationId: cid, authorType: 'agent',
+    authorId: auth.member.id, authorName: auth.member.name || auth.user.name || '客服伙伴',
+    body: text, internal: false, read: true, meta: orderMessageMeta(order), createdAt: nowIso(),
+  });
+  const sentAt = messageRow.created_at;
+  touchConversation(cid, tid, { updated_at: sentAt, last_message_at: sentAt, status: 'pending', resolved_at: null });
+  db.prepare("UPDATE messages SET read=1 WHERE tenant_id=? AND conversation_id=? AND author_type='visitor'").run(tid, cid);
+  const conversation = getConversationPayload(tid, cid);
+  const mapped = mapMessage(messageRow);
+  emitAdmin(tid, 'message', { conversationId: cid, message: mapped, conversation });
+  emitWidget(tid, convo.contact_id, 'message', { conversationId: cid, message: mapped, conversation });
+  ctx.status = 201;
+  return { orderNo, order, message: mapped, conversation };
 });
 
 // ---- contacts -------------------------------------------------------------
@@ -1932,18 +2421,53 @@ route('PATCH', /^\/api\/settings\/(workspace|widget|notifications|email|ai|billi
     return { section, value };
   }
 
-  // billing
+  // billing: Ypay merchant config. Stripe fields stay intact for the legacy store checkout.
   const prev = getBillingStore(db, tid);
   const next = { ...prev };
   if (body.enabled !== undefined) next.enabled = Boolean(body.enabled);
   next.currency = 'cny';
+  next.provider = 'ypay';
+  if (body.ypayPid !== undefined) {
+    const pid = cleanText(body.ypayPid, 40);
+    if (pid && !/^[A-Za-z0-9_-]{1,40}$/.test(pid)) throw hErr(400, 'Ypay 商户号格式不正确', 'VALIDATION_ERROR');
+    next.ypayPid = pid;
+  }
+  if (body.ypayMerchantName !== undefined) next.ypayMerchantName = cleanText(body.ypayMerchantName, 80);
+  if (body.ypayGateway !== undefined) {
+    try { next.ypayGateway = normalizeGateway(body.ypayGateway || DEFAULT_YPAY_GATEWAY); }
+    catch (err) { throw ypayHttpError(err, 'Ypay 网关地址格式不正确'); }
+  }
+  if (body.clearYpayPrivateKey) next.ypayPrivateKeyEnc = '';
+  else if (typeof body.ypayPrivateKey === 'string' && body.ypayPrivateKey.trim()) {
+    try { next.ypayPrivateKeyEnc = encryptSecret(validatePrivateKeyPem(body.ypayPrivateKey)); }
+    catch (err) { throw ypayHttpError(err, 'Ypay 商户私钥格式无效'); }
+  }
+  if (body.clearYpayPlatformKey) next.ypayPlatformPublicKey = '';
+  else if (typeof body.ypayPlatformPublicKey === 'string' && body.ypayPlatformPublicKey.trim()) {
+    try { next.ypayPlatformPublicKey = validatePublicKeyPem(body.ypayPlatformPublicKey); }
+    catch (err) { throw ypayHttpError(err, 'Ypay 平台公钥格式无效'); }
+  }
+  // Keep accepting legacy Stripe secrets so existing storefront integrations keep working.
   if (body.clearSecretKey) next.secretKeyEnc = '';
   else if (typeof body.secretKey === 'string' && body.secretKey.trim()) next.secretKeyEnc = encryptSecret(body.secretKey.trim());
   if (body.clearWebhookSecret) next.webhookSecretEnc = '';
   else if (typeof body.webhookSecret === 'string' && body.webhookSecret.trim()) next.webhookSecretEnc = encryptSecret(body.webhookSecret.trim());
+  // Fetch the platform public key on demand. A missing key is auto-filled after saving
+  // credentials so non-technical admins never need to copy a PEM by hand.
+  let platformKeyWarning = '';
+  const wantsRefresh = Boolean(body.refreshPlatformKey);
+  if (wantsRefresh || (!next.ypayPlatformPublicKey && next.ypayPid && next.ypayPrivateKeyEnc)) {
+    try {
+      next.ypayPlatformPublicKey = await fetchPlatformPublicKey(next.ypayGateway || DEFAULT_YPAY_GATEWAY);
+    } catch (err) {
+      if (wantsRefresh) throw ypayHttpError(err, '获取 Ypay 平台公钥失败，请稍后重试');
+      platformKeyWarning = err.message || '获取 Ypay 平台公钥失败，请稍后点击「测试连接」重试';
+    }
+  }
   setSection(db, tid, 'billing', next);
   const value = publicBillingSettings(db, tid);
-  return { section, value };
+  emitAdmin(tid, 'settings.updated', { section, value });
+  return platformKeyWarning ? { section, value, platformKeyWarning } : { section, value };
 });
 
 function getBillingStore(db, tenantId) {
@@ -1996,6 +2520,32 @@ route('POST', /^\/api\/integrations\/stripe\/test$/, async (ctx) => {
     return { ok: true, ...result, mode: config.sandbox ? 'sandbox' : 'stripe' };
   } catch (err) {
     throw hErr(err.status && err.status < 500 ? err.status : 502, err.message || 'Stripe 连接测试失败', err.code || 'STRIPE_TEST_FAILED');
+  }
+});
+
+route('POST', /^\/api\/integrations\/ypay\/test$/, async (ctx) => {
+  const auth = requireAuth(ctx);
+  const tid = auth.tenant.id;
+  const config = getYpayConfig(db, tid);
+  if (!config.pid) throw hErr(400, '请先填写 Ypay 商户号', 'YPAY_NOT_CONFIGURED');
+  if (!config.privateKey) throw hErr(400, '请先填写 Ypay 商户私钥', 'YPAY_NOT_CONFIGURED');
+  try {
+    const result = await testYpayConnection(config);
+    if (result.fetchedPlatformKey || result.platformPublicKey !== config.platformPublicKey) {
+      const raw = getSection(db, tid, 'billing');
+      setSection(db, tid, 'billing', { ...raw, ypayPlatformPublicKey: result.platformPublicKey, provider: 'ypay' });
+      emitAdmin(tid, 'settings.updated', { section: 'billing', value: publicBillingSettings(db, tid) });
+    }
+    return {
+      ok: true,
+      pid: result.pid,
+      gateway: result.gateway,
+      fetchedPlatformKey: result.fetchedPlatformKey,
+      platformKeyFingerprint: result.platformKeyFingerprint,
+      probeMessage: result.probeMessage,
+    };
+  } catch (err) {
+    throw ypayHttpError(err, 'Ypay 连接测试失败');
   }
 });
 
@@ -2264,6 +2814,10 @@ route('DELETE', /^\/api\/websites\/([^/]+)$/, async (ctx) => {
   if (row.key === auth.tenant.slug) throw hErr(400, '默认网站不可删除，请保留它用于主站和默认嵌入', 'DEFAULT_SITE_LOCKED');
   const count = db.prepare('SELECT COUNT(*) AS n FROM conversations WHERE tenant_id=? AND site_id=?').get(tid, row.id)?.n || 0;
   if (count > 0) throw hErr(409, '该网站下已有会话记录，无法删除；可先将其保留或改作他用', 'SITE_IN_USE');
+  const productCount = db.prepare('SELECT COUNT(*) AS n FROM products WHERE tenant_id=? AND site_id=?').get(tid, row.id)?.n || 0;
+  if (productCount > 0) {
+    throw hErr(409, `该网站下还有 ${productCount} 个商品，请先在「设置 → 商品与价格」删除商品或改绑到其他网站`, 'SITE_HAS_PRODUCTS');
+  }
   db.prepare('DELETE FROM websites WHERE id=? AND tenant_id=?').run(row.id, tid);
   db.prepare('UPDATE contacts SET site_id=NULL WHERE tenant_id=? AND site_id=?').run(tid, row.id);
   emitAdmin(tid, 'websites.updated', { tenantId: tid });
@@ -2311,6 +2865,86 @@ route('POST', /^\/api\/widget\/typing$/, async (ctx) => {
 route('POST', /^\/api\/widget\/uploads$/, async (ctx) => widgetUploadResponse(ctx, legacyWidgetSiteKey(ctx)));
 
 // ---- public checkout & orders ---------------------------------------------
+function sendPlainText(res, status, text) {
+  if (res.writableEnded) return;
+  const body = String(text ?? '');
+  res.writeHead(status, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Content-Length': Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+/**
+ * Ypay async notification. Ypay expects the literal text `success` (anything else is
+ * retried) and signs GET query parameters; we verify the signature, merchant id and
+ * amount before marking the local order paid. Idempotent: repeated notices just ack.
+ */
+async function handleYpayWebhook(ctx) {
+  const res = ctx.res;
+  ctx.handled = true;
+  const ack = (text = 'success', status = 200) => { try { sendPlainText(res, status, text); } catch { /* closed */ } };
+  try {
+    const params = {};
+    for (const [k, v] of ctx.query.entries()) params[k] = v;
+    if (ctx.req.method === 'POST') {
+      const raw = await readRawBody(ctx.req, 64 * 1024);
+      for (const [k, v] of new URLSearchParams(raw.toString('utf8')).entries()) params[k] = v;
+    }
+    const pid = cleanText(params.pid, 40);
+    if (!pid) { ack('fail', 400); return; }
+    const candidates = [];
+    for (const row of db.prepare("SELECT tenant_id, value FROM settings WHERE key='billing'").all()) {
+      let raw;
+      try { raw = parseJson(row.value, {}) || {}; } catch { continue; }
+      if (cleanText(raw.ypayPid, 40) !== pid) continue;
+      const config = getYpayConfig(db, row.tenant_id);
+      if (config.platformPublicKey) candidates.push({ tenantId: row.tenant_id, config });
+    }
+    if (!candidates.length) {
+      console.warn(`[ypay] callback ignored: no configured workspace for pid=${pid}`);
+      ack('fail', 404);
+      return;
+    }
+    let verified = null;
+    let tenantId = null;
+    let lastErr = null;
+    for (const candidate of candidates) {
+      try {
+        verified = verifyYpayCallback(params, candidate.config);
+        tenantId = candidate.tenantId;
+        break;
+      } catch (err) { lastErr = err; }
+    }
+    if (!verified) {
+      console.warn(`[ypay] callback rejected: ${lastErr?.message || 'signature verification failed'}`);
+      ack('fail', 400);
+      return;
+    }
+    const row = db.prepare('SELECT * FROM orders WHERE order_no=?').get(verified.outTradeNo);
+    if (!row || row.tenant_id !== tenantId || row.provider !== 'ypay') {
+      console.warn(`[ypay] callback ignored: order not found/mismatch out_trade_no=${verified.outTradeNo}`);
+      ack('fail', 404);
+      return;
+    }
+    if (row.status === 'paid') { ack('success'); return; }
+    if (verified.tradeStatus !== 'TRADE_SUCCESS') { ack('success'); return; }
+    if (verified.amountCents === null || verified.amountCents !== Number(row.amount_cents)) {
+      console.warn(`[ypay] callback amount mismatch order=${row.order_no} expected=${row.amount_cents} got=${verified.money}`);
+      ack('fail', 409);
+      return;
+    }
+    await markOrderPaid(db, row, ctx.req, {
+      via: 'ypay-notify', ypayTradeNo: verified.tradeNo, ypayPid: verified.pid,
+    });
+    ack('success');
+  } catch (err) {
+    console.error('[ypay] webhook error:', err?.message || err);
+    ack('fail', 500);
+  }
+}
+
 route('POST', /^\/api\/public\/checkout$/, async (ctx) => {
   const body = await readJsonBody(ctx.req);
   const site = resolvePublicSite(cleanText(body.slug, 60).toLowerCase());
@@ -2399,6 +3033,27 @@ route('POST', /^\/api\/public\/orders\/([^/]+)\/sync$/, async (ctx) => {
   if (!row) throw hErr(404, '没有找到这笔订单', 'ORDER_NOT_FOUND');
   if (row.status === 'paid') return { order: buildPublicOrder(db, row, ctx.req) };
   if (row.provider === 'sandbox') return { order: buildPublicOrder(db, row, ctx.req), paid: false };
+  if (row.provider === 'ypay') {
+    const config = getYpayConfig(db, row.tenant_id);
+    if (!isYpayConfigured(config)) throw hErr(400, '尚未完成 Ypay 收款配置', 'YPAY_NOT_CONFIGURED');
+    let result;
+    try {
+      result = await queryYpayPayment(config, { outTradeNo: row.order_no });
+    } catch (err) {
+      throw ypayHttpError(err, '查询 Ypay 支付状态失败，请稍后重试');
+    }
+    if (result.outTradeNo && result.outTradeNo !== row.order_no) {
+      throw hErr(409, 'Ypay 订单与本地订单不匹配', 'ORDER_MISMATCH');
+    }
+    if (result.status !== 1) return { order: buildPublicOrder(db, row, ctx.req), paid: false };
+    if (result.amountCents === null || result.amountCents !== Number(row.amount_cents)) {
+      throw hErr(409, '支付金额与订单金额不一致', 'AMOUNT_MISMATCH');
+    }
+    const updated = await markOrderPaid(db, row, ctx.req, {
+      via: 'ypay-sync', ypayTradeNo: result.tradeNo, ypayPid: config.pid,
+    });
+    return { order: buildPublicOrder(db, updated, ctx.req), paid: true };
+  }
   const billing = getStripeConfig(db, row.tenant_id);
   if (!billing.secretKey) throw hErr(400, '尚未配置 Stripe Secret Key', 'STRIPE_NOT_CONFIGURED');
   const sessionId = cleanText(body.sessionId || body.session_id, 200) || row.stripe_session_id || '';
@@ -2419,6 +3074,9 @@ route('POST', /^\/api\/public\/orders\/([^/]+)\/sync$/, async (ctx) => {
   const updated = await markOrderPaid(db, row, ctx.req, { via: 'stripe-sync' });
   return { order: buildPublicOrder(db, updated, ctx.req), paid: true };
 });
+
+route('GET', /^\/api\/webhooks\/ypay$/, handleYpayWebhook);
+route('POST', /^\/api\/webhooks\/ypay$/, handleYpayWebhook);
 
 route('POST', /^\/api\/webhooks\/stripe$/, async (ctx) => {
   const raw = await readRawBody(ctx.req, 1024 * 1024);
@@ -2555,6 +3213,23 @@ const MIME = {
 
 async function serveStatic(req, res, pathname) {
   if (req.method !== 'GET' && req.method !== 'HEAD') { sendJson(res, 405, { error: '不支持的请求方法' }); return; }
+  // The embed page is loaded inside an iframe on third-party sites. Check the embedding
+  // site's origin here so a direct <iframe src=".../embed/<key>"> from an unauthorised
+  // site is rejected, even though the API calls made *inside* the iframe are same-origin.
+  const embedMatch = /^\/embed\/([^/]+)\/?$/.exec(pathname);
+  if (embedMatch) {
+    let key = embedMatch[1];
+    try { key = decodeURIComponent(key); } catch { /* keep raw */ }
+    const site = resolvePublicSite(key);
+    if (site && !isOriginAllowedForWebsite(site.website, req)) {
+      const html = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>未授权</title></head>'
+        + '<body style="margin:0;padding:24px;font:14px/1.6 system-ui,sans-serif;color:#3a3a35;background:#faf8f3">'
+        + '该网站未授权使用此客服组件</body></html>';
+      res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(html);
+      return;
+    }
+  }
   let rel;
   try { rel = decodeURIComponent(pathname); } catch { rel = pathname; }
   if (rel === '/') rel = '/index.html';

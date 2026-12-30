@@ -6,7 +6,8 @@ import '../styles/checkout.css';
 /* ==========================================================================
    Moss Desk · 支付页 /pay/:orderNo
    - 公共页面，无需登录；读取 GET /api/public/orders/:orderNo
-   - 沙箱：POST .../pay-sandbox；Stripe：跳转 checkoutUrl + POST .../sync
+   - 沙箱：POST .../pay-sandbox；Stripe / Ypay：跳转 checkoutUrl
+   - Ypay：轮询时 POST .../sync 主动查单；`?return=1` 回跳只触发同步，不作为入账依据
    - 页面可见时每 3.5s 轮询，直到 paid / failed / cancelled
    ========================================================================== */
 
@@ -90,6 +91,7 @@ function extractOrder(data) {
   const extras = [
     'slug', 'tenantSlug', 'checkoutUrl', 'checkout_url', 'stripeUrl',
     'emailQueued', 'emailConfigured', 'email', 'provider', 'kind', 'plan', 'customer', 'note',
+    'ypayTradeNo', 'ypay_trade_no', 'paidVia', 'siteKey',
   ];
   if (wrapped) {
     for (const key of extras) {
@@ -104,7 +106,7 @@ function mergeOrder(prev, fresh) {
   if (!prev) return fresh;
   if (!fresh) return prev;
   const next = { ...prev, ...fresh };
-  const keep = ['slug', 'tenantSlug', 'checkoutUrl', 'checkout_url', 'emailQueued', 'emailConfigured', 'email', 'note'];
+  const keep = ['slug', 'tenantSlug', 'checkoutUrl', 'checkout_url', 'emailQueued', 'emailConfigured', 'email', 'note', 'ypayTradeNo', 'ypay_trade_no'];
   for (const key of keep) {
     if ((fresh[key] === undefined || fresh[key] === null || fresh[key] === '') && prev[key] !== undefined && prev[key] !== null) {
       next[key] = prev[key];
@@ -127,6 +129,20 @@ function readSessionId() {
     return String(value).trim();
   } catch {
     return '';
+  }
+}
+
+/**
+ * Ypay 支付完成后的回跳标记（?return=1）。
+ * 它只用于触发一次主动查单同步，绝不能作为支付成功的依据。
+ */
+function readReturnFlag() {
+  try {
+    const params = new URLSearchParams(window.location.search || '');
+    const value = String(params.get('return') || '').trim().toLowerCase();
+    return value === '1' || value === 'true' || value === 'yes';
+  } catch {
+    return false;
   }
 }
 
@@ -274,9 +290,21 @@ function StatusMark({ tone }) {
   return null;
 }
 
-function CheckoutShell({ slug, children }) {
+function CheckoutShell({ slug, returnHref, returnLabel = '返回商城', children }) {
   const storeSlug = normalizeSlug(slug) || 'wildway';
-  const storeHref = `/site/${encodeURIComponent(storeSlug)}`;
+  const fallbackHref = `/site/${encodeURIComponent(storeSlug)}`;
+  // `undefined` = mall order (stay on the storefront); `null` = chat order whose merchant
+  // site has no public host configured, so the shell must not link anywhere.
+  const href = returnHref === undefined ? fallbackHref : returnHref;
+  const brandMark = (
+    <>
+      <LogoMark size={32} />
+      <span className="logo__text">
+        <span className="logo__word">moss<span className="logo__dot">.</span></span>
+        <span className="logo__tag">desk</span>
+      </span>
+    </>
+  );
   return (
     <div className="checkout">
       <div className="checkout__backdrop" aria-hidden="true">
@@ -286,13 +314,13 @@ function CheckoutShell({ slug, children }) {
 
       <header className="checkout__top">
         <div className="checkout__top-inner">
-          <a className="checkout__brand" href={storeHref} aria-label="Moss Desk · 返回商城">
-            <LogoMark size={32} />
-            <span className="logo__text">
-              <span className="logo__word">moss<span className="logo__dot">.</span></span>
-              <span className="logo__tag">desk</span>
-            </span>
-          </a>
+          {href ? (
+            <a className="checkout__brand" href={href} aria-label={`Moss Desk · ${returnLabel}`}>
+              {brandMark}
+            </a>
+          ) : (
+            <span className="checkout__brand">{brandMark}</span>
+          )}
           <div className="checkout__top-right">
             <span className="checkout__secure">
               <Icon name="shield" size={14} />
@@ -306,11 +334,62 @@ function CheckoutShell({ slug, children }) {
 
       <footer className="checkout__foot">
         <p>本页面由 <strong>Moss Desk</strong> 提供支付支持 · 订单金额与状态以服务端记录为准</p>
-        <a className="checkout__foot-link" href={storeHref}>
-          返回商城 <Icon name="arrowRight" size={13} />
-        </a>
+        {href ? (
+          <a className="checkout__foot-link" href={href}>
+            {returnLabel} <Icon name="arrowRight" size={13} />
+          </a>
+        ) : null}
       </footer>
     </div>
+  );
+}
+
+/**
+ * Chat-order exit button. The payment page is opened in a new tab from the chat widget,
+ * so the customer belongs back in that still-open chat tab: close this tab, and when the
+ * browser refuses, go to the merchant's own site or ask for a manual tab close. Never
+ * send a chat-order customer to Moss Desk's built-in /site/:key demo mall.
+ */
+function ReturnToChatButton({ returnUrl, onBlocked }) {
+  const [closing, setClosing] = useState(false);
+  const timerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (timerRef.current) window.clearTimeout(timerRef.current);
+  }, []);
+
+  const handleClick = () => {
+    if (closing) return;
+    setClosing(true);
+    try {
+      window.close();
+    } catch {
+      /* ignore */
+    }
+    timerRef.current = window.setTimeout(() => {
+      if (returnUrl) {
+        window.location.assign(returnUrl);
+        return;
+      }
+      setClosing(false);
+      if (onBlocked) onBlocked();
+    }, 320);
+  };
+
+  return (
+    <button
+      type="button"
+      className="checkout-btn checkout-btn--primary checkout-btn--lg"
+      onClick={handleClick}
+      disabled={closing}
+      aria-busy={closing}
+    >
+      {closing ? (
+        <><span className="checkout-spinner" aria-hidden="true" />正在返回聊天窗口…</>
+      ) : (
+        <><Icon name="message" size={16} />返回聊天窗口</>
+      )}
+    </button>
   );
 }
 
@@ -328,6 +407,7 @@ export function CheckoutPage({ orderNo }) {
   const [failedAction, setFailedAction] = useState(null); // sandbox | sync | refresh
   const [notice, setNotice] = useState(null); // { tone, text }
   const [copied, setCopied] = useState(false);
+  const [chatCloseBlocked, setChatCloseBlocked] = useState(false);
 
   const aliveRef = useRef(true);
   const busyRef = useRef(false);
@@ -354,6 +434,7 @@ export function CheckoutPage({ orderNo }) {
     setNotice(null);
     setAction(null);
     setCopied(false);
+    setChatCloseBlocked(false);
     busyRef.current = false;
     autoSyncRef.current = '';
 
@@ -391,6 +472,8 @@ export function CheckoutPage({ orderNo }) {
   const rawStatus = String(order?.status || '').trim().toLowerCase();
   const status = order ? (rawStatus || 'pending') : 'pending';
   const statusMeta = STATUS_META[status] || { label: rawStatus || '处理中', tone: 'pending' };
+  const provider = order ? String(order.provider || '').trim().toLowerCase() : '';
+  const returnFlag = readReturnFlag();
 
   useEffect(() => {
     if (phase !== 'ready' || !order) return undefined;
@@ -417,7 +500,11 @@ export function CheckoutPage({ orderNo }) {
         return;
       }
       try {
-        const data = await requestJson(orderPath);
+        // Ypay 没有可靠的客户端回跳入账：轮询时主动向 Ypay 查单并同步订单状态。
+        // 3.5s 一次的频率仅在 pending 阶段触发，不会无休止地请求。
+        const data = provider === 'ypay'
+          ? await requestJson(`${orderPath}/sync`, { method: 'POST', body: {} })
+          : await requestJson(orderPath);
         if (stopped) return;
         const fresh = extractOrder(data);
         if (fresh) {
@@ -451,7 +538,7 @@ export function CheckoutPage({ orderNo }) {
       if (timer) window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [phase, status, orderPath, reloadNonce]);
+  }, [phase, status, orderPath, reloadNonce, provider]);
 
   /* ---------- 支付操作 ---------- */
   const performSync = useCallback(async ({ silent = false } = {}) => {
@@ -591,13 +678,18 @@ export function CheckoutPage({ orderNo }) {
     }
   }, [orderPath, cleanOrderNo]);
 
-  /* ---------- 从 Stripe 回跳（带 session_id）时自动同步一次 ---------- */
+  /* ---------- 支付回跳（Stripe session_id / Ypay ?return=1）或缺 Ypay 链接时自动同步一次 ---------- */
   useEffect(() => {
     if (phase !== 'ready' || !order) return;
     if (status !== 'pending') return;
     const sid = readSessionId();
-    if (!sid) return;
-    const key = `${cleanOrderNo}:${sid}`;
+    const ypayReturn = readReturnFlag();
+    const prov = String(order.provider || '').trim().toLowerCase();
+    if (prov === 'sandbox') return;
+    const payUrl = safeCheckoutUrl(order.checkoutUrl || order.checkout_url || order.stripeUrl);
+    const missingYpayLink = prov === 'ypay' && !payUrl;
+    if (!sid && !ypayReturn && !missingYpayLink) return;
+    const key = `${cleanOrderNo}:${sid || (ypayReturn ? 'return' : 'ypay-missing')}`;
     if (autoSyncRef.current === key) return;
     autoSyncRef.current = key;
     performSync({ silent: true });
@@ -738,12 +830,13 @@ export function CheckoutPage({ orderNo }) {
   const isFailed = status === 'failed';
   const isCancelled = status === 'cancelled';
 
-  const provider = String(order.provider || '').trim().toLowerCase();
   const isSandbox = provider === 'sandbox';
   const isStripe = provider === 'stripe';
+  const isYpay = provider === 'ypay';
   const checkoutUrl = safeCheckoutUrl(order.checkoutUrl || order.checkout_url || order.stripeUrl);
   const hasCheckoutUrl = Boolean(checkoutUrl);
   const sessionId = readSessionId();
+  const returning = Boolean(sessionId || returnFlag);
 
   const slug = normalizeSlug(order.slug || order.tenantSlug || (order.tenant && order.tenant.slug)) || 'wildway';
   const storeHref = `/site/${encodeURIComponent(slug)}`;
@@ -757,7 +850,16 @@ export function CheckoutPage({ orderNo }) {
 
   const kindRaw = String(order.kind || '').trim().toLowerCase();
   const isSubscription = kindRaw === 'subscription';
-  const kindLabel = isSubscription ? '订阅计划' : kindRaw === 'store' ? '购物袋订单' : (order.kind ? String(order.kind) : '订单');
+  const isChatOrder = kindRaw === 'chat';
+  // Chat orders belong back in the merchant's chat window, never on our /site/:key demo mall.
+  const chatReturnUrl = isChatOrder ? safeCheckoutUrl(order.returnUrl || order.return_url) : '';
+  const kindLabel = isSubscription
+    ? '订阅计划'
+    : kindRaw === 'store'
+      ? '购物袋订单'
+      : isChatOrder
+        ? '商品订单'
+        : (order.kind ? String(order.kind) : '订单');
   const kindIcon = isSubscription ? 'refresh' : 'cart';
   const planKey = String(order.plan || '').trim().toLowerCase();
   const planCopy = isSubscription
@@ -782,7 +884,9 @@ export function CheckoutPage({ orderNo }) {
     ? normalizedItems
     : [{
       key: 'fallback',
-      name: isSubscription && planCopy ? planCopy.title : (kindRaw === 'store' ? '订单商品' : '订单'),
+      name: isSubscription && planCopy
+        ? planCopy.title
+        : (isChatOrder ? '商品' : (kindRaw === 'store' ? '订单商品' : '订单')),
       priceCents: amountCents,
       qty: 1,
       lineTotal: amountCents,
@@ -790,11 +894,13 @@ export function CheckoutPage({ orderNo }) {
 
   const paymentLabel = isSandbox
     ? '本地沙箱支付（Sandbox）'
-    : isStripe
-      ? 'Stripe 安全支付'
-      : provider
-        ? provider
-        : '在线支付';
+    : isYpay
+      ? 'Ypay 在线支付'
+      : isStripe
+        ? 'Stripe 安全支付'
+        : provider
+          ? provider
+          : '在线支付';
 
   const emailState = readEmailState(order);
   const emailNote = emailCopy(emailState, email);
@@ -811,25 +917,48 @@ export function CheckoutPage({ orderNo }) {
   if (isPaid) {
     heroKicker = 'Payment confirmed · 已到账';
     title = <>支付成功，<em>谢谢你的信任</em></>;
-    subtitle = email
-      ? `款项已确认收到，订单已生效。确认邮件会发送至 ${email}。`
-      : '款项已确认收到，订单已生效，我们已经记录下这笔订单。';
+    if (isChatOrder) {
+      subtitle = email
+        ? `款项已确认收到，客服会同步看到这笔订单。订单确认信息会发送至 ${email}。`
+        : '款项已确认收到，客服会在聊天窗口同步看到支付成功，并尽快为你安排。';
+    } else {
+      subtitle = email
+        ? `款项已确认收到，订单已生效。确认邮件会发送至 ${email}。`
+        : '款项已确认收到，订单已生效，我们已经记录下这笔订单。';
+    }
   } else if (isFailed) {
     heroKicker = 'Payment failed · 未完成';
     title = <>支付未能完成，<em>未产生扣款</em></>;
-    subtitle = '可能是支付被取消、超时或银行拒绝。你可以返回商城重新下单；如果确认已经付款，请刷新订单确认最新状态。';
+    subtitle = isChatOrder
+      ? '可能是支付被取消、超时或银行拒绝。你可以回到聊天窗口联系客服重新发起订单；如果确认已经付款，请刷新订单确认最新状态。'
+      : '可能是支付被取消、超时或银行拒绝。你可以返回商城重新下单；如果确认已经付款，请刷新订单确认最新状态。';
   } else if (isCancelled) {
     heroKicker = 'Order cancelled · 已取消';
     title = <>订单已取消，<em>未产生扣款</em></>;
-    subtitle = '这笔订单已取消。欢迎回到商城重新选购；如你已付款但订单显示取消，请刷新订单或联系商户客服。';
+    subtitle = isChatOrder
+      ? '这笔订单已取消。你可以回到聊天窗口联系客服重新下单；如你已付款但订单显示取消，请刷新订单或联系客服。'
+      : '这笔订单已取消。欢迎回到商城重新选购；如你已付款但订单显示取消，请刷新订单或联系商户客服。';
   } else if (isSandbox) {
     heroKicker = 'Checkout · 支付台';
     title = <>最后一步，<em>完成沙箱支付</em></>;
     subtitle = '订单已为你保留。当前为本地沙箱模式，点击下方按钮即可模拟支付成功，完成整个下单流程。';
-  } else if (sessionId) {
+  } else if (returning) {
     heroKicker = 'Confirming payment · 核对中';
-    title = <>正在<em>确认支付结果</em></>;
-    subtitle = '已从支付页面返回，我们正在核对支付状态，通常几秒内完成；你也可以点击下方按钮手动刷新。';
+    if (isYpay) {
+      title = <>正在<em>核对 Ypay 支付结果</em></>;
+      subtitle = '已从 Ypay 收银台返回，我们正在向 Ypay 查询支付状态，确认到账后会自动更新订单，通常几秒内完成。';
+    } else {
+      title = <>正在<em>确认支付结果</em></>;
+      subtitle = '已从支付页面返回，我们正在核对支付状态，通常几秒内完成；你也可以点击下方按钮手动刷新。';
+    }
+  } else if (isYpay) {
+    heroKicker = 'Checkout · 支付台';
+    title = isChatOrder ? <>商品订单，<em>等待支付</em></> : <>订单已锁定，<em>等待支付</em></>;
+    subtitle = hasCheckoutUrl
+      ? (isChatOrder
+        ? '这是客服为你准备的商品订单。点击前往 Ypay 收银台完成支付，支付成功后聊天窗口会自动同步订单状态。'
+        : '点击前往 Ypay 收银台完成付款，支付成功后会自动返回本页并确认订单。')
+      : '暂时没有获取到 Ypay 支付链接。如已完成付款，请点击下方按钮向 Ypay 查询并同步订单状态。';
   } else {
     heroKicker = 'Checkout · 支付台';
     title = <>订单已锁定，<em>等待支付</em></>;
@@ -847,7 +976,11 @@ export function CheckoutPage({ orderNo }) {
         : '订单等待支付';
 
   return (
-    <CheckoutShell slug={slug}>
+    <CheckoutShell
+      slug={slug}
+      returnHref={isChatOrder ? (chatReturnUrl || null) : undefined}
+      returnLabel={isChatOrder ? '返回聊天窗口' : '返回商城'}
+    >
       <div className="checkout-layout" data-status={status}>
         <div className="checkout-stage">
           <section className={`checkout-hero checkout-hero--${statusMeta.tone}`} aria-labelledby="checkout-title">
@@ -956,25 +1089,44 @@ export function CheckoutPage({ orderNo }) {
               </div>
               <p className="checkout-actions__hint">
                 <Icon name="info" size={13} />
-                真实收款环境不会出现此按钮：订单会跳转至 Stripe 托管收银台完成付款。
+                真实收款环境不会出现此按钮：订单会跳转至 Stripe / Ypay 托管收银台完成付款。
               </p>
             </div>
           ) : null}
 
           {isPending && !isSandbox ? (
-            <div className="checkout-panel checkout-panel--stripe">
+            <div className={`checkout-panel checkout-panel--stripe ${isYpay ? 'checkout-panel--ypay' : ''}`}>
               <div className="checkout-panel__head">
                 <span className="checkout-chip checkout-chip--forest">
-                  <Icon name="shield" size={12} /> {isStripe ? 'Stripe 安全支付' : '在线支付'}
+                  <Icon name="shield" size={12} /> {isYpay ? 'Ypay 安全支付' : isStripe ? 'Stripe 安全支付' : '在线支付'}
                 </span>
-                {sessionId ? (
+                {isYpay ? <span className="checkout-panel__tag">YPAY CASHIER</span> : null}
+                {returning ? (
                   <span className="checkout-chip checkout-chip--lime">
                     <Icon name="refresh" size={12} /> 已识别支付回跳
                   </span>
                 ) : null}
               </div>
               <div className="checkout-panel__body">
-                {hasCheckoutUrl ? (
+                {isYpay ? (
+                  hasCheckoutUrl ? (
+                    <>
+                      <p className="checkout-panel__lead">
+                        订单已为你保留，点击下方按钮前往 <strong>Ypay 收银台</strong> 完成支付。
+                      </p>
+                      <p className="checkout-panel__desc">
+                        支付完成后会自动回到本页，我们也会向 Ypay 主动查询支付结果并同步订单状态；是否支付成功以 Ypay 查单结果为准。
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="checkout-panel__lead">暂时没有获取到 Ypay 支付链接。</p>
+                      <p className="checkout-panel__desc">
+                        我们正在向 Ypay 重新查询这笔订单的支付状态。如果你已完成付款，请点击“我已完成支付，刷新状态”；否则可回到聊天窗口联系客服重新发起订单。
+                      </p>
+                    </>
+                  )
+                ) : hasCheckoutUrl ? (
                   <>
                     <p className="checkout-panel__lead">
                       点击下方按钮前往 {isStripe ? 'Stripe' : '支付服务商'} 的托管收银台完成付款。
@@ -989,104 +1141,184 @@ export function CheckoutPage({ orderNo }) {
                       暂时没有获取到{isStripe ? ' Stripe ' : '在线'}支付链接。
                     </p>
                     <p className="checkout-panel__desc">
-                      {sessionId
+                      {returning
                         ? '已从支付页面返回，请点击“我已完成支付，刷新状态”同步支付结果。'
                         : '如果你已经完成付款，请点击“我已完成支付，刷新状态”同步支付结果；否则可返回商城重新发起支付。'}
                     </p>
                   </>
                 )}
-                {sessionId ? (
+                {returning ? (
                   <p className="checkout-returnhint">
                     <Icon name="clock" size={14} />
-                    已从支付页面返回（已识别 session_id），正在自动核对支付结果，通常几秒内完成。
+                    {isYpay
+                      ? '已从 Ypay 收银台返回（已识别回跳），正在向 Ypay 核对支付结果，不会仅凭回跳判定成功，通常几秒内完成。'
+                      : '已从支付页面返回（已识别 session_id），正在自动核对支付结果，通常几秒内完成。'}
                   </p>
                 ) : null}
               </div>
               <div className="checkout-actions">
-                {hasCheckoutUrl && !sessionId ? (
-                  <a className="checkout-btn checkout-btn--primary checkout-btn--lg" href={checkoutUrl}>
-                    {isStripe ? '前往 Stripe 安全支付' : '前往安全支付页面'} <Icon name="external" size={16} />
-                  </a>
-                ) : null}
-                {(sessionId || !hasCheckoutUrl) ? (
-                  <button
-                    type="button"
-                    className="checkout-btn checkout-btn--primary checkout-btn--lg"
-                    onClick={() => performSync()}
-                    disabled={busy}
-                    aria-busy={syncBusy}
-                  >
-                    {syncBusy ? (
-                      <><span className="checkout-spinner" aria-hidden="true" />正在核对支付结果…</>
-                    ) : (
-                      <><Icon name="refresh" size={16} />我已完成支付，刷新状态</>
-                    )}
-                  </button>
-                ) : null}
-                {hasCheckoutUrl && sessionId ? (
-                  <a className="checkout-btn checkout-btn--ghost" href={checkoutUrl}>
-                    重新前往{isStripe ? ' Stripe ' : ''}支付 <Icon name="external" size={15} />
-                  </a>
-                ) : null}
-                {hasCheckoutUrl && !sessionId ? (
-                  <button
-                    type="button"
-                    className="checkout-btn checkout-btn--ghost"
-                    onClick={() => performSync()}
-                    disabled={busy}
-                    aria-busy={syncBusy}
-                  >
-                    {syncBusy ? (
-                      <><span className="checkout-spinner" aria-hidden="true" />正在核对支付结果…</>
-                    ) : (
-                      <><Icon name="refresh" size={15} />我已完成支付，刷新状态</>
-                    )}
-                  </button>
-                ) : null}
-                {!hasCheckoutUrl ? (
-                  <button
-                    type="button"
-                    className="checkout-btn checkout-btn--ghost"
-                    onClick={reloadOrder}
-                    disabled={busy}
-                    aria-busy={refreshBusy}
-                  >
-                    {refreshBusy ? (
-                      <><span className="checkout-spinner" aria-hidden="true" />正在重新加载…</>
-                    ) : (
-                      <><Icon name="refresh" size={15} />重新加载订单</>
-                    )}
-                  </button>
-                ) : null}
+                {isYpay ? (
+                  hasCheckoutUrl ? (
+                    <>
+                      <a className="checkout-btn checkout-btn--primary checkout-btn--lg" href={checkoutUrl}>
+                        前往 Ypay 收银台支付 <Icon name="external" size={16} />
+                      </a>
+                      <button
+                        type="button"
+                        className="checkout-btn checkout-btn--ghost"
+                        onClick={() => performSync()}
+                        disabled={busy}
+                        aria-busy={syncBusy}
+                      >
+                        {syncBusy ? (
+                          <><span className="checkout-spinner" aria-hidden="true" />正在核对支付结果…</>
+                        ) : (
+                          <><Icon name="refresh" size={15} />我已完成支付，刷新状态</>
+                        )}
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="checkout-btn checkout-btn--primary checkout-btn--lg"
+                        onClick={() => performSync()}
+                        disabled={busy}
+                        aria-busy={syncBusy}
+                      >
+                        {syncBusy ? (
+                          <><span className="checkout-spinner" aria-hidden="true" />正在向 Ypay 查询…</>
+                        ) : (
+                          <><Icon name="refresh" size={16} />我已完成支付，刷新状态</>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="checkout-btn checkout-btn--ghost"
+                        onClick={reloadOrder}
+                        disabled={busy}
+                        aria-busy={refreshBusy}
+                      >
+                        {refreshBusy ? (
+                          <><span className="checkout-spinner" aria-hidden="true" />正在重新加载…</>
+                        ) : (
+                          <><Icon name="refresh" size={15} />重新加载订单</>
+                        )}
+                      </button>
+                    </>
+                  )
+                ) : (
+                  <>
+                    {hasCheckoutUrl && !returning ? (
+                      <a className="checkout-btn checkout-btn--primary checkout-btn--lg" href={checkoutUrl}>
+                        {isStripe ? '前往 Stripe 安全支付' : '前往安全支付页面'} <Icon name="external" size={16} />
+                      </a>
+                    ) : null}
+                    {(returning || !hasCheckoutUrl) ? (
+                      <button
+                        type="button"
+                        className="checkout-btn checkout-btn--primary checkout-btn--lg"
+                        onClick={() => performSync()}
+                        disabled={busy}
+                        aria-busy={syncBusy}
+                      >
+                        {syncBusy ? (
+                          <><span className="checkout-spinner" aria-hidden="true" />正在核对支付结果…</>
+                        ) : (
+                          <><Icon name="refresh" size={16} />我已完成支付，刷新状态</>
+                        )}
+                      </button>
+                    ) : null}
+                    {hasCheckoutUrl && returning ? (
+                      <a className="checkout-btn checkout-btn--ghost" href={checkoutUrl}>
+                        重新前往{isStripe ? ' Stripe ' : ''}支付 <Icon name="external" size={15} />
+                      </a>
+                    ) : null}
+                    {hasCheckoutUrl && !returning ? (
+                      <button
+                        type="button"
+                        className="checkout-btn checkout-btn--ghost"
+                        onClick={() => performSync()}
+                        disabled={busy}
+                        aria-busy={syncBusy}
+                      >
+                        {syncBusy ? (
+                          <><span className="checkout-spinner" aria-hidden="true" />正在核对支付结果…</>
+                        ) : (
+                          <><Icon name="refresh" size={15} />我已完成支付，刷新状态</>
+                        )}
+                      </button>
+                    ) : null}
+                    {!hasCheckoutUrl ? (
+                      <button
+                        type="button"
+                        className="checkout-btn checkout-btn--ghost"
+                        onClick={reloadOrder}
+                        disabled={busy}
+                        aria-busy={refreshBusy}
+                      >
+                        {refreshBusy ? (
+                          <><span className="checkout-spinner" aria-hidden="true" />正在重新加载…</>
+                        ) : (
+                          <><Icon name="refresh" size={15} />重新加载订单</>
+                        )}
+                      </button>
+                    ) : null}
+                  </>
+                )}
               </div>
               <p className="checkout-actions__hint">
                 <Icon name="shield" size={13} />
-                支付由 {isStripe ? 'Stripe' : '支付服务商'} 托管处理，Moss Desk 不会接触你的银行卡信息。
+                {isYpay
+                  ? '支付由 Ypay 收银台托管处理，Moss Desk 不会接触你的银行卡信息；订单状态以 Ypay 查单结果为准。'
+                  : `支付由 ${isStripe ? 'Stripe' : '支付服务商'} 托管处理，Moss Desk 不会接触你的银行卡信息。`}
               </p>
             </div>
           ) : null}
 
           {isPaid ? (
             <div className="checkout-panel checkout-panel--paid">
-              <div className={`checkout-emailcard checkout-emailcard--${emailNote.tone}`}>
-                <div className="checkout-emailcard__icon" aria-hidden="true">
-                  <Icon name={emailNote.tone === 'warn' ? 'info' : 'mail'} size={18} />
-                </div>
-                <div className="checkout-emailcard__body">
-                  <p className="checkout-emailcard__title">{emailNote.title}</p>
-                  <p className="checkout-emailcard__text">{emailNote.text}</p>
-                  {email ? (
-                    <p className="checkout-emailcard__to">
-                      <span>收件邮箱</span>
-                      <code>{email}</code>
+              {isChatOrder && !email ? (
+                <div className="checkout-emailcard checkout-emailcard--ok">
+                  <div className="checkout-emailcard__icon" aria-hidden="true">
+                    <Icon name="check" size={18} />
+                  </div>
+                  <div className="checkout-emailcard__body">
+                    <p className="checkout-emailcard__title">支付成功，订单已生效</p>
+                    <p className="checkout-emailcard__text">
+                      客服会在聊天窗口同步看到这笔订单的支付成功状态，并尽快为你安排。你可以关闭本页，回到聊天窗口继续沟通。
                     </p>
-                  ) : null}
+                    <p className="checkout-emailcard__to">
+                      <span>订单号</span>
+                      <code>{displayOrderNo}</code>
+                    </p>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className={`checkout-emailcard checkout-emailcard--${emailNote.tone}`}>
+                  <div className="checkout-emailcard__icon" aria-hidden="true">
+                    <Icon name={emailNote.tone === 'warn' ? 'info' : 'mail'} size={18} />
+                  </div>
+                  <div className="checkout-emailcard__body">
+                    <p className="checkout-emailcard__title">{emailNote.title}</p>
+                    <p className="checkout-emailcard__text">{emailNote.text}</p>
+                    {email ? (
+                      <p className="checkout-emailcard__to">
+                        <span>收件邮箱</span>
+                        <code>{email}</code>
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              )}
               <div className="checkout-actions">
-                <a className="checkout-btn checkout-btn--primary checkout-btn--lg" href={storeHref}>
-                  <Icon name="cart" size={16} />返回商城
-                </a>
+                {isChatOrder ? (
+                  <ReturnToChatButton returnUrl={chatReturnUrl} onBlocked={() => setChatCloseBlocked(true)} />
+                ) : (
+                  <a className="checkout-btn checkout-btn--primary checkout-btn--lg" href={storeHref}>
+                    <Icon name="cart" size={16} />返回商城
+                  </a>
+                )}
                 <button
                   type="button"
                   className="checkout-btn checkout-btn--ghost"
@@ -1101,9 +1333,17 @@ export function CheckoutPage({ orderNo }) {
                   )}
                 </button>
               </div>
+              {isChatOrder && chatCloseBlocked ? (
+                <p className="checkout-actions__hint" role="status">
+                  <Icon name="info" size={13} />
+                  无法自动关闭本页，请手动关闭当前标签页，回到聊天窗口继续沟通。
+                </p>
+              ) : null}
               <p className="checkout-actions__hint">
                 <Icon name="info" size={13} />
-                如需修改或取消订单，请返回商城联系商户客服。
+                {isChatOrder
+                  ? '客服已在聊天窗口同步看到支付成功；如需修改或取消订单，请返回聊天窗口联系客服。'
+                  : '如需修改或取消订单，请返回商城联系商户客服。'}
               </p>
             </div>
           ) : null}
@@ -1116,14 +1356,22 @@ export function CheckoutPage({ orderNo }) {
                 </p>
                 <p className="checkout-panel__desc">
                   {isFailed
-                    ? '可能是支付被取消、超时或银行拒绝。你可以返回商城重新下单；如果确认已经付款，请刷新订单确认最新状态。'
-                    : '欢迎回到商城重新选购。如你已付款但订单显示取消，请刷新订单或联系商户客服。'}
+                    ? (isChatOrder
+                      ? '可能是支付被取消、超时或银行拒绝。你可以回到聊天窗口联系客服重新发起订单；如果确认已经付款，请刷新订单确认最新状态。'
+                      : '可能是支付被取消、超时或银行拒绝。你可以返回商城重新下单；如果确认已经付款，请刷新订单确认最新状态。')
+                    : (isChatOrder
+                      ? '你可以回到聊天窗口联系客服重新下单。如你已付款但订单显示取消，请刷新订单或联系客服。'
+                      : '欢迎回到商城重新选购。如你已付款但订单显示取消，请刷新订单或联系商户客服。')}
                 </p>
               </div>
               <div className="checkout-actions">
-                <a className="checkout-btn checkout-btn--primary checkout-btn--lg" href={storeHref}>
-                  <Icon name="cart" size={16} />返回商城
-                </a>
+                {isChatOrder ? (
+                  <ReturnToChatButton returnUrl={chatReturnUrl} onBlocked={() => setChatCloseBlocked(true)} />
+                ) : (
+                  <a className="checkout-btn checkout-btn--primary checkout-btn--lg" href={storeHref}>
+                    <Icon name="cart" size={16} />返回商城
+                  </a>
+                )}
                 <button
                   type="button"
                   className="checkout-btn checkout-btn--ghost"
@@ -1138,6 +1386,12 @@ export function CheckoutPage({ orderNo }) {
                   )}
                 </button>
               </div>
+              {isChatOrder && chatCloseBlocked ? (
+                <p className="checkout-actions__hint" role="status">
+                  <Icon name="info" size={13} />
+                  无法自动关闭本页，请手动关闭当前标签页，回到聊天窗口继续沟通。
+                </p>
+              ) : null}
             </div>
           ) : null}
 
@@ -1145,7 +1399,9 @@ export function CheckoutPage({ orderNo }) {
             <div className="checkout-poller">
               <span className="checkout-poller__dot" aria-hidden="true" />
               <span>
-                页面可见时每约 3.5 秒自动刷新订单状态
+                {isYpay
+                  ? '页面可见时每约 3.5 秒向 Ypay 查询并同步订单状态'
+                  : '页面可见时每约 3.5 秒自动刷新订单状态'}
                 {busy ? ' · 正在等待当前操作完成' : ''}
               </span>
             </div>
@@ -1199,9 +1455,11 @@ export function CheckoutPage({ orderNo }) {
               <span className="checkout-totals__value">{formatMoney(amountCents, currency)}</span>
             </div>
             <div className="checkout-totals__row">
-              <span>{isSubscription ? '订阅周期' : '配送方式'}</span>
+              <span>{isSubscription ? '订阅周期' : isChatOrder ? '交付方式' : '配送方式'}</span>
               <span className="checkout-totals__value">
-                {isSubscription ? (planCopy ? planCopy.title : '自动续订') : '免运费'}
+                {isSubscription
+                  ? (planCopy ? planCopy.title : '自动续订')
+                  : isChatOrder ? '客服在线交付' : '免运费'}
               </span>
             </div>
             <div className="checkout-totals__row checkout-totals__row--grand">
@@ -1234,6 +1492,12 @@ export function CheckoutPage({ orderNo }) {
               <dt>支付方式</dt>
               <dd>{paymentLabel}</dd>
             </div>
+            {String(order.ypayTradeNo || order.ypay_trade_no || '').trim() ? (
+              <div>
+                <dt>Ypay 单号</dt>
+                <dd className="mono">{String(order.ypayTradeNo || order.ypay_trade_no).trim()}</dd>
+              </div>
+            ) : null}
             <div>
               <dt>邮箱</dt>
               <dd>{email || '—'}</dd>
@@ -1257,7 +1521,9 @@ export function CheckoutPage({ orderNo }) {
             <p>
               {isSubscription
                 ? '订阅可随时在商城或联系商户客服取消。'
-                : '咖啡豆 200g · 免运费 · 下单后由商户尽快发出。'}
+                : isChatOrder
+                  ? '商品订单 · 支付成功后客服会在聊天窗口同步订单状态。'
+                  : '咖啡豆 200g · 免运费 · 下单后由商户尽快发出。'}
             </p>
           </div>
         </aside>

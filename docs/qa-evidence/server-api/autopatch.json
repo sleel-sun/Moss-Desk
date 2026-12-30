@@ -1,0 +1,1 @@
+{"automation":{"id":"au_welcome","name":"新访客欢迎语","description":"访客首次发来消息时，发送欢迎语与三条常见问题，减少等待焦虑。","trigger":"访客首次发送消息","steps":[{"type":"trigger","label":"访客发来第一条消息"},{"type":"message","label":"发送欢迎语 + 三条常见问题"},{"type":"tag","label":"打上「新访客」标签"}],"active":false,"runs":1284,"conversion":0.32,"icon":"sparkles"}}

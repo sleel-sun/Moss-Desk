@@ -1,0 +1,14 @@
+{
+  "gateway": "http://127.0.0.1:18080",
+  "pid": 2001,
+  "privateKeyPath": "merchant_private_key.pem",
+  "platformPublicKeyPath": "platform_public_key.pem",
+  "credentialsPath": "merchant.credentials.json",
+  "ypaySecretsEnv": "/path/to/Ypay/runtime/secrets.env",
+  "notifyUrl": "http://127.0.0.1:19090/notify",
+  "returnUrl": "http://127.0.0.1:19090/return",
+  "method": "web",
+  "money": "0.01",
+  "productName": "客服系统联调测试",
+  "outTradeNoPrefix": "moosdesk-test-"
+}

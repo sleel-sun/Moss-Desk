@@ -1,0 +1,132 @@
+== IPA: public/downloads/MoosDesk-iOS-unsigned.ipa ==
+-rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness 140275 Dec 29 01:16 public/downloads/MoosDesk-iOS-unsigned.ipa
+f2349d11101f6f254a9faf894246307edfc04a9ff202c5115ed9d0dfbc14b45f  public/downloads/MoosDesk-iOS-unsigned.ipa
+note  mtime: 2026-12-29 01:16:59.003895096 +0800
+
+== zip integrity / listing ==
+No errors detected in compressed data of public/downloads/MoosDesk-iOS-unsigned.ipa.
+        0  2026-12-29 01:16   Payload/
+        0  2026-12-29 01:16   Payload/MoosDesk.app/
+     5221  2026-12-29 01:16   Payload/MoosDesk.app/Info.plist
+        8  2026-12-29 01:16   Payload/MoosDesk.app/PkgInfo
+     2875  2026-12-29 01:16   Payload/MoosDesk.app/AppIcon60x60.png
+     6397  2026-12-29 01:16   Payload/MoosDesk.app/AppIcon60x60@2x.png
+    10235  2026-12-29 01:16   Payload/MoosDesk.app/AppIcon60x60@3x.png
+     3895  2026-12-29 01:16   Payload/MoosDesk.app/AppIcon76x76.png
+     8418  2026-12-29 01:16   Payload/MoosDesk.app/AppIcon76x76@2x~ipad.png
+     9236  2026-12-29 01:16   Payload/MoosDesk.app/AppIcon83.5x83.5@2x~ipad.png
+     4084  2026-12-29 01:16   Payload/MoosDesk.app/AppIcon40x40@2x.png
+     6397  2026-12-29 01:16   Payload/MoosDesk.app/AppIcon40x40@3x.png
+     1217  2026-12-29 01:16   Payload/MoosDesk.app/AppIcon29x29.png
+     2828  2026-12-29 01:16   Payload/MoosDesk.app/AppIcon29x29@2x.png
+     4611  2026-12-29 01:16   Payload/MoosDesk.app/AppIcon29x29@3x.png
+     1812  2026-12-29 01:16   Payload/MoosDesk.app/AppIcon20x20@2x.png
+     2875  2026-12-29 01:16   Payload/MoosDesk.app/AppIcon20x20@3x.png
+   242992  2026-12-29 01:16   Payload/MoosDesk.app/MoosDesk
+---------                     -------
+   313101                     18 files
+
+-- non-standard file types in IPA --
+ok    no .js/.html/.css web assets in IPA
+
+== bundle contents ==
+total 340
+-rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness   1812 Dec 29 01:16 AppIcon20x20@2x.png
+-rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness   2875 Dec 29 01:16 AppIcon20x20@3x.png
+-rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness   1217 Dec 29 01:16 AppIcon29x29.png
+-rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness   2828 Dec 29 01:16 AppIcon29x29@2x.png
+-rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness   4611 Dec 29 01:16 AppIcon29x29@3x.png
+-rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness   4084 Dec 29 01:16 AppIcon40x40@2x.png
+-rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness   6397 Dec 29 01:16 AppIcon40x40@3x.png
+-rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness   2875 Dec 29 01:16 AppIcon60x60.png
+-rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness   6397 Dec 29 01:16 AppIcon60x60@2x.png
+-rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness  10235 Dec 29 01:16 AppIcon60x60@3x.png
+-rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness   3895 Dec 29 01:16 AppIcon76x76.png
+-rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness   8418 Dec 29 01:16 AppIcon76x76@2x~ipad.png
+-rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness   9236 Dec 29 01:16 AppIcon83.5x83.5@2x~ipad.png
+-rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness   5221 Dec 29 01:16 Info.plist
+-rwxr-xr-x 1 fn-deepseek-harness fn-deepseek-harness 242992 Dec 29 01:16 MoosDesk
+-rw-r--r-- 1 fn-deepseek-harness fn-deepseek-harness      8 Dec 29 01:16 PkgInfo
+
+== Info.plist ==
+  CFBundleIdentifier               'com.moosdesk.cs'
+  CFBundleName                     'MoosDesk'
+  CFBundleDisplayName              '客服工作台'
+  CFBundleShortVersionString       '1.0.0'
+  CFBundleVersion                  '1'
+  MinimumOSVersion                 '15.0'
+  CFBundleSupportedPlatforms       ['iPhoneOS']
+  UIRequiredDeviceCapabilities     ['arm64']
+  UIDeviceFamily                   [1, 2]
+  NSAppTransportSecurity           {'NSAllowsArbitraryLoads': True, 'NSAllowsArbitraryLoadsInWebContent': True, 'NSAllowsLocalNetworking': True}
+  NSCameraUsageDescription         '用于拍摄照片或视频，并作为附件上传到客服工作台。'
+  NSMicrophoneUsageDescription     '用于在使用相机拍摄视频时录制声音。'
+  NSPhotoLibraryAddUsageDescription '用于将客服工作台中的图片保存到相册。'
+  NSPhotoLibraryUsageDescription   '用于从相册选择图片或视频，并作为附件上传到客服工作台。'
+  LSApplicationQueriesSchemes      ['whatsapp', 'weixin', 'wechat', 'wxwork', 'tg', 'telegram', 'dingtalk', 'feishu', 'lark', 'mqq', 'mqqapi', 'weibo', 'sinaweibo', 'alipay', 'alipays', 'tel', 'telprompt', 'mailto', 'sms', 'facetime', 'instagram', 'twitter', 'facebook']
+  UIBackgroundModes                None
+  CFBundleIcons bases              ['AppIcon60x60', 'AppIcon76x76', 'AppIcon83.5x83.5', 'AppIcon40x40', 'AppIcon29x29', 'AppIcon20x20']
+ok    Info.plist QA assertions passed
+
+== Mach-O ==
+  size = 242992 bytes
+  cputype=0x100000C filetype=2 ncmds=28
+  minos=15.0
+  LC_LOAD_DYLIB / weak (11):
+    - /System/Library/Frameworks/UIKit.framework/UIKit
+    - /System/Library/Frameworks/WebKit.framework/WebKit
+    - /System/Library/Frameworks/Foundation.framework/Foundation
+    - /System/Library/Frameworks/PhotosUI.framework/PhotosUI
+    - /System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers
+    - /System/Library/Frameworks/CoreGraphics.framework/CoreGraphics
+    - /System/Library/Frameworks/QuartzCore.framework/QuartzCore
+    - /System/Library/Frameworks/UserNotifications.framework/UserNotifications
+    - /usr/lib/libobjc.A.dylib
+    - /usr/lib/libSystem.B.dylib
+    - /System/Library/Frameworks/CoreFoundation.framework/CoreFoundation
+  LC_RPATH: []
+FAIL  WebKit-related dylib linked: ['/System/Library/Frameworks/WebKit.framework/WebKit']
+
+== strings audit (binary) ==
+-- forbidden WebView/WebKit markers (case-insensitive) --
+57
+53:/System/Library/Frameworks/WebKit.framework/WebKit
+468:addScriptMessageHandler:name:
+699:evaluateJavaScript:completionHandler:
+811:T@"WKWebView",&,N,V_webView
+842: *    `a.download` + `a.click()`. WKWebView cannot save blob: URLs through its
+854:  if (window.__MOOS_DESK_NATIVE__) { return; }
+855:  var bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.moosApp;
+856:  window.__MOOS_DESK_NATIVE__ = {
+1039:WebKitErrorDomain
+1291:v40@0:8@"WKWebView"16@"WKNavigationAction"24@?<v@?q>32
+1292:v48@0:8@"WKWebView"16@"WKNavigationAction"24@"WKWebpagePreferences"32@?<v@?q@"WKWebpagePreferences">40
+1293:v40@0:8@"WKWebView"16@"WKNavigationResponse"24@?<v@?q>32
+1294:v32@0:8@"WKWebView"16@"WKNavigation"24
+1295:v40@0:8@"WKWebView"16@"WKNavigation"24@"NSError"32
+1296:v40@0:8@"WKWebView"16@"NSURLAuthenticationChallenge"24@?<v@?q@"NSURLCredential">32
+1297:v24@0:8@"WKWebView"16
+1298:v40@0:8@"WKWebView"16@"NSURLAuthenticationChallenge"24@?<v@?B>32
+1299:v40@0:8@"WKWebView"16@"WKNavigationAction"24@"WKDownload"32
+1300:v40@0:8@"WKWebView"16@"WKNavigationResponse"24@"WKDownload"32
+1303:@"WKWebView"48@0:8@"WKWebView"16@"WKWebViewConfiguration"24@"WKNavigationAction"32@"WKWindowFeatures"40
+FAIL  binary contains WebView/bridge markers: 38 line(s)
+-- expected native/api markers --
+  moss_session                 0
+  /api/auth/login              0
+  /api/bootstrap               0
+  /api/conversations           0
+  /api/events                  0
+  /api/client/push             1
+  apns-token                   1
+  http                         7
+  moss.rust                    0
+
+== ldid signature ==
+ok    ldid -e readable: ad-hoc/embedded signature present
+
+== file ==
+/tmp/qa-ios-audit.fW2dNd/Payload/MoosDesk.app/MoosDesk: Mach-O 64-bit arm64 executable, flags:<NOUNDEFS|DYLDLINK|TWOLEVEL|PIE>
+
+== summary: failures=2 ==
+workdir: /tmp/qa-ios-audit.fW2dNd

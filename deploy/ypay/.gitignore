@@ -1,0 +1,11 @@
+# 本地凭据与密钥：只在本机保留，绝不提交
+config.json
+merchant.credentials.json
+merchant_private_key.pem
+merchant_public_key.pem
+platform_public_key.pem
+last-*.json
+notify-capture*.json
+
+# 保留模板
+!config.example.json

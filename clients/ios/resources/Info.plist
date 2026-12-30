@@ -79,8 +79,8 @@
 		<string>AppIcon76x76</string>
 	</array>
 
-	<!-- Status bar: light (dark-content) icons on the paper chrome; each view
-	     controller decides its own style (WebViewController returns DarkContent). -->
+	<!-- Status bar: dark-content icons on the warm-paper chrome; each native
+	     view controller decides its own style (DarkContent). -->
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
 	<key>UIStatusBarStyle</key>

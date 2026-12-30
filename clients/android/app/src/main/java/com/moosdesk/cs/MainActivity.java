@@ -1,1169 +1,782 @@
 package com.moosdesk.cs;
 
-import android.Manifest;
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
-import android.content.BroadcastReceiver;
-import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
-import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageManager;
-import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Color;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.SystemClock;
-import android.provider.MediaStore;
-import android.provider.Settings;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
-import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
-import android.view.WindowInsets;
 import android.view.WindowManager;
-import android.webkit.CookieManager;
-import android.webkit.DownloadListener;
-import android.webkit.PermissionRequest;
-import android.webkit.ValueCallback;
-import android.webkit.WebChromeClient;
-import android.webkit.WebResourceError;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
-import android.widget.Toast;
+import android.widget.TextView;
 
 import org.json.JSONObject;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Moss Desk 客服 — Android 壳。
- *
- * 以 WebView 承载客服工作台，并补齐 Web 端缺少的移动端能力：
- *  - 下载（http 附件 / APK 走 DownloadManager；blob: 导出走 JS 注入 + 分块 base64 落盘）
- *  - APK 下载完成后自动调起系统安装器（含「安装未知应用」授权引导）
- *  - 文件选择（相册 / 拍照 / 任意文件，支持多选）
- *  - 页面内通知权限（Notification 垫片 → 原生通知）与 WebRTC 摄像头/麦克风授权
- *  - 全屏视频、错误页重试、服务器地址设置
- *  - 边缘悬浮齿轮 + 长按顶部左侧 0.6s + 菜单键 三种设置入口
+ * 唯一 Activity：原生页面栈 + 转场 + 全局 Overlay（底部 Sheet / Toast / 全屏图片）。
+ * 无 WebView；启动后根据本地会话进入登录页或直接拉取 /api/bootstrap 进入工作台。
  */
-public class MainActivity extends Activity implements ShellRoot.OnTitleLongPressListener {
+public class MainActivity extends Activity {
     public static final String VERSION_NAME = "1.0.0";
     public static final int VERSION_CODE = 1;
-    /** 通知/冷启动 Intent：要打开的会话 id（推送通知点击）；页面就绪后转交 JS。 */
     public static final String EXTRA_CONVERSATION_ID = "conversation_id";
     /** 应用是否处于前台（onResume/onPause 维护）；PushService 前台抑制用。 */
-    public static volatile boolean isForeground;
+    public static volatile boolean isForeground = false;
 
-    private static final String TAG = "MossDesk";
-    private static final String STATE_KEY = "moss_url";
-    private static final String PREF_SHELL = "moss_desk_shell";
-    private static final String PREF_HINT_SHOWN = "settings_hint_shown";
+    public static final int REQ_NOTIF = 1001;
+    public static final int REQ_CAMERA = 1002;
+    public static final int REQ_PICK_IMAGE = 1003;
+    public static final int REQ_PICK_FILE = 1004;
+    public static final int REQ_PHOTO = 1005;
 
-    private static final int REQ_SETTINGS = 10;
-    private static final int REQ_FILE_CHOOSER = 11;
-    private static final int REQ_PERM_CHOOSER = 12;
-    private static final int REQ_PERM_WEBRTC = 13;
-    private static final int REQ_PERM_NOTIF = 14;
+    private static MainActivity instance;
 
-    private static final long TITLE_ZONE_DP = 66;
-    private static final long HANDLE_TOP_DP = 70;
+    /** SSE 实时连接状态（供会话列表/详情显示提示）。 */
+    public static volatile boolean realtimeConnected = false;
 
-    private FrameLayout root;
-    private ShellRoot shellRoot;
-    private WebView webView;
-    private ImageView handle;
-    private ProgressBar progress;
-    /* package */ DownloadHelper downloadHelper;
+    private final Runnable stateListener = new Runnable() {
+        @Override
+        public void run() {
+            Screen cur = current();
+            if (cur != null) {
+                cur.onStateChanged();
+            }
+        }
+    };
 
-    private String currentUrl = "";
-    private String pageOrigin;
-    private boolean pageError;
-    private boolean pageReady;
-    private String pendingConversationId;
-    private boolean settingsLaunched;
-    private boolean firstRunLaunch;
-    private boolean fullscreen;
-    private View fullscreenView;
-    private WebChromeClient.CustomViewCallback fullscreenCallback;
-    private long lastBackPress;
+    private FrameLayout rootFrame;
+    private FrameLayout contentHost;
+    private FrameLayout overlayHost;
+    private final List<Screen> stack = new ArrayList<Screen>();
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private String pendingConversationId = "";
+    private boolean booting = false;
+    private boolean loggedOut = false;
+    private String pendingServerPrefill = null;
+    private boolean pendingExpandServer = false;
 
-    private ValueCallback<Uri[]> filePathCallback;
-    private Uri cameraUri;
-    private String cameraName;
+    public static MainActivity get() {
+        return instance;
+    }
 
-    private PermissionRequest pendingWebRtcRequest;
-    private boolean pendingWebRtcVideo;
-    private boolean pendingWebRtcAudio;
-
-    private BroadcastReceiver downloadReceiver;
-
-    // ------------------------------------------------------------------ lifecycle
+    /** 全局 Overlay 容器（Sheet/Toast/图片查看器挂载点）。 */
+    public static FrameLayout overlay() {
+        return instance == null ? null : instance.overlayHost;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        currentUrl = ServerConfig.load(this);
+        instance = this;
+        Api.init(this);
         Notifications.ensureChannels(this);
-        setupWindow();
-        buildUi();
-        downloadHelper = new DownloadHelper(this);
-        setupWebView();
-        registerDownloadReceiver();
-        loadPage(currentUrl);
-        handleConversationIntent(getIntent());
-        maybeShowSettingsHint();
-        if (ServerConfig.isFirstRun(this)) {
-            root.postDelayed(new Runnable() {
+        applyWindow();
+        buildRoot();
+        setContentView(rootFrame);
+        AppState.addListener(stateListener);
+        handleIntent(getIntent());
+        if (Api.hasSession()) {
+            boot();
+        } else {
+            showLogin(null);
+        }
+    }
+
+    private void applyWindow() {
+        Window w = getWindow();
+        w.setStatusBarColor(Ui.PAPER);
+        w.setNavigationBarColor(Ui.PAPER);
+        w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        int flags = w.getDecorView().getSystemUiVisibility();
+        flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if (Build.VERSION.SDK_INT >= 26) {
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        }
+        w.getDecorView().setSystemUiVisibility(flags);
+        w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED);
+    }
+
+    private void buildRoot() {
+        rootFrame = new FrameLayout(this);
+        rootFrame.setBackgroundColor(Ui.PAPER);
+        rootFrame.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        contentHost = new FrameLayout(this);
+        contentHost.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        overlayHost = new FrameLayout(this);
+        overlayHost.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        overlayHost.setClickable(false);
+        rootFrame.addView(contentHost);
+        rootFrame.addView(overlayHost);
+    }
+
+    // ------------------------------------------------------------------ 页面栈与转场
+
+    public Screen current() {
+        return stack.isEmpty() ? null : stack.get(stack.size() - 1);
+    }
+
+    public int stackSize() {
+        return stack.size();
+    }
+
+    public boolean isHomeTop() {
+        Screen cur = current();
+        return cur instanceof HomeScreen;
+    }
+
+    private void commitRoot(Screen s) {
+        contentHost.removeAllViews();
+        for (Screen old : stack) {
+            old.onHide();
+            old.onDestroy();
+        }
+        stack.clear();
+        stack.add(s);
+        View v = s.root();
+        contentHost.addView(v, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        v.setAlpha(0f);
+        v.animate().alpha(1f).setDuration(180).start();
+        s.onShow();
+    }
+
+    /** 根页面替换（登录 ⇄ 工作台），无返回栈。 */
+    public void replaceRoot(Screen s) {
+        dismissOverlays();
+        commitRoot(s);
+    }
+
+    /** 入栈（滑动进入）。 */
+    public void push(Screen s) {
+        Screen old = current();
+        View v = s.root();
+        if (old != null) {
+            old.onHide();
+            final View ov = old.root();
+            float w = ov.getWidth() > 0 ? ov.getWidth() : Ui.screenWidth(this);
+            ov.animate().translationX(-w * 0.26f).alpha(0.72f).setDuration(240).setInterpolator(new DecelerateInterpolator()).start();
+        }
+        stack.add(s);
+        contentHost.addView(v, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        float w = contentHost.getWidth() > 0 ? contentHost.getWidth() : Ui.screenWidth(this);
+        if (w <= 0) {
+            w = 1080;
+        }
+        v.setTranslationX(w);
+        v.animate().translationX(0f).setDuration(260).setInterpolator(new DecelerateInterpolator()).start();
+        s.onShow();
+    }
+
+    /** 出栈（返回）。 */
+    public void pop() {
+        if (stack.size() <= 1) {
+            return;
+        }
+        final Screen top = stack.remove(stack.size() - 1);
+        top.onHide();
+        top.onDestroy();
+        final View v = top.root();
+        top.onHide();
+        float w = contentHost.getWidth() > 0 ? contentHost.getWidth() : 1080;
+        v.animate().translationX(w).setDuration(200).setInterpolator(new DecelerateInterpolator()).withEndAction(new Runnable() {
+            @Override
+            public void run() {
+                contentHost.removeView(v);
+            }
+        }).start();
+        Screen now = current();
+        if (now != null) {
+            View nv = now.root();
+            nv.setVisibility(View.VISIBLE);
+            nv.animate().translationX(0f).alpha(1f).setDuration(230).setInterpolator(new DecelerateInterpolator()).start();
+            now.onShow();
+        }
+    }
+
+    /** Tab 切换：替换当前根页面（仅 HomeScreen 内部使用效果等价）。 */
+    public void replace(Screen s) {
+        Screen old = current();
+        if (old != null) {
+            old.onHide();
+            old.onDestroy();
+        }
+        stack.clear();
+        stack.add(s);
+        contentHost.removeAllViews();
+        View v = s.root();
+        contentHost.addView(v, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        v.setAlpha(0f);
+        v.animate().alpha(1f).setDuration(140).start();
+        s.onShow();
+    }
+
+    /** 用新页面替换栈顶（保留返回栈），用于「新建成功 → 进入详情」。 */
+    public void replaceTop(Screen s) {
+        if (stack.isEmpty()) {
+            replace(s);
+            return;
+        }
+        Screen top = stack.remove(stack.size() - 1);
+        top.onHide();
+        top.onDestroy();
+        contentHost.removeView(top.root());
+        push(s);
+    }
+
+    public void popToRoot() {
+        while (stack.size() > 1) {
+            Screen top = stack.remove(stack.size() - 1);
+            top.onHide();
+            top.onDestroy();
+        }
+        contentHost.removeAllViews();
+        Screen now = current();
+        if (now != null) {
+            View v = now.root();
+            contentHost.addView(v, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            v.setTranslationX(0f);
+            v.setAlpha(1f);
+            now.onShow();
+        }
+    }
+
+    public void dismissOverlays() {
+        ImageViewer.dismissTop();
+        Sheet.dismissAll();
+        Ui.hideKeyboard(this);
+    }
+
+    // ------------------------------------------------------------------ 登录 / 启动
+
+    public void showLogin(String notice) {
+        showLogin(notice, null, false);
+    }
+
+    public void showLogin(String notice, String serverPrefill, boolean expandServer) {
+        pendingServerPrefill = serverPrefill;
+        pendingExpandServer = expandServer;
+        loggedOut = true;
+        replaceRoot(new LoginScreen(this, notice));
+    }
+
+    /** 自动登录：拉取 /api/bootstrap；失败进入原生错误页（重试/改服务器地址）。 */
+    public void boot() {
+        if (booting) {
+            return;
+        }
+        if (!Api.hasSession()) {
+            showLogin(null);
+            return;
+        }
+        booting = true;
+        loggedOut = false;
+        replaceRoot(new BootScreen(this));
+        Api.get("/api/bootstrap", new Api.Cb() {
+            @Override
+            public void ok(JSONObject json) {
+                booting = false;
+                AppState.set(json);
+                if (current() instanceof BootScreen) {
+                    enterHome();
+                }
+            }
+
+            @Override
+            public void fail(Api.ApiError e) {
+                booting = false;
+                if (e.status == 401) {
+                    return; // sessionExpired 已处理
+                }
+                if (current() instanceof BootScreen) {
+                    ((BootScreen) current()).showError(e.getMessage() == null ? "无法连接服务器" : e.getMessage());
+                }
+            }
+        });
+    }
+
+    public void enterHome() {
+        loggedOut = false;
+        PushManager.setForeground(this, isForeground);
+        PushManager.sync(this);
+        startRealtime();
+        replaceRoot(new HomeScreen(this));
+        final String pending = pendingConversationId;
+        pendingConversationId = "";
+        if (pending != null && !pending.isEmpty()) {
+            main.postDelayed(new Runnable() {
                 @Override
                 public void run() {
-                    openSettings(true);
+                    openConversation(pending);
                 }
-            }, 450L);
+            }, 120);
         }
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        isForeground = true;
-        if (webView != null) {
-            webView.onResume();
-        }
-        if (downloadHelper != null) {
-            downloadHelper.retryPendingInstall();
-        }
+    public String pendingServerPrefill() {
+        return pendingServerPrefill;
     }
 
-    @Override
-    protected void onPause() {
-        isForeground = false;
-        if (webView != null) {
-            webView.onPause();
+    public boolean pendingExpandServer() {
+        return pendingExpandServer;
+    }
+
+    public void clearPendingServerPrefill() {
+        pendingServerPrefill = null;
+        pendingExpandServer = false;
+    }
+
+    public boolean isLoggedOut() {
+        return loggedOut;
+    }
+
+    /** 任意 API 401：清会话、停推送、回登录页（原生替代旧 Web 壳的会话失效处理）。 */
+    public static void sessionExpired(final String message) {
+        final MainActivity a = instance;
+        if (a == null || a.isFinishing()) {
+            return;
         }
-        super.onPause();
+        a.main.post(new Runnable() {
+            @Override
+            public void run() {
+                if (a.loggedOut) {
+                    return;
+                }
+                a.handleSessionExpired(message);
+            }
+        });
+    }
+
+    private void handleSessionExpired(String message) {
+        if (loggedOut) {
+            return;
+        }
+        loggedOut = true;
+        booting = false;
+        Api.clearSession();
+        AppState.clear();
+        Realtime.stop();
+        PushManager.unregister(this, null);
+        dismissOverlays();
+        Ui.toast(this, message == null || message.isEmpty() ? "登录已过期，请重新登录" : message, true);
+        showLogin("登录已过期，请重新登录");
+    }
+
+    /** 退出登录（设置页调用）：服务端注销会话、停推送并注销设备、清状态回登录页。 */
+    public void logout() {
+        loggedOut = true;
+        Realtime.stop();
+        PushManager.unregister(this, null);
+        dismissOverlays();
+        Api.post("/api/auth/logout", new JSONObject(), new Api.Cb() {
+            @Override
+            public void ok(JSONObject json) {
+                finishLogout();
+            }
+
+            @Override
+            public void fail(Api.ApiError e) {
+                finishLogout();
+            }
+        });
+    }
+
+    private void finishLogout() {
+        Api.clearSession();
+        AppState.clear();
+        ImageLoader.clearMemory();
+        showLogin(null);
+    }
+
+    /**
+     * 设置页「修改服务器地址」：校验并保存新地址，停掉旧服务器的实时与推送连接、清会话与状态，
+     * 回到登录页并预填新地址（需重新登录）。
+     */
+    public void changeServer(String rawUrl) {
+        String n = ServerConfig.save(this, rawUrl);
+        if (n == null) {
+            return;
+        }
+        loggedOut = true;
+        booting = false;
+        Realtime.stop();
+        PushManager.unregister(this, null);
+        Api.clearSession();
+        AppState.clear();
+        ImageLoader.clearMemory();
+        Api.setServer(n);
+        dismissOverlays();
+        showLogin("服务器地址已更新，请重新登录", n, false);
+    }
+
+    /** 供设置页判断当前是否已有登录会话。 */
+    public boolean hasSession() {
+        return Api.hasSession();
+    }
+
+    /** 通知点击/深链：打开指定会话。 */
+    public void openConversation(String id) {
+        if (id == null || id.trim().isEmpty()) {
+            return;
+        }
+        if (!AppState.hasBoot()) {
+            pendingConversationId = id;
+            return;
+        }
+        if (stack.isEmpty()) {
+            return;
+        }
+        if (current() instanceof ConversationScreen) {
+            String cur = ((ConversationScreen) current()).conversationId();
+            if (id.equals(cur)) {
+                return;
+            }
+        }
+        push(new ConversationScreen(this, id));
+    }
+
+    private void handleIntent(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        String cid = intent.getStringExtra(EXTRA_CONVERSATION_ID);
+        if (cid != null && !cid.trim().isEmpty()) {
+            pendingConversationId = cid.trim();
+            intent.removeExtra(EXTRA_CONVERSATION_ID);
+            if (AppState.hasBoot() && !stack.isEmpty()) {
+                final String id = pendingConversationId;
+                pendingConversationId = "";
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!(current() instanceof HomeScreen)) {
+                            dismissOverlays();
+                            popToRoot();
+                        }
+                        openConversation(id);
+                    }
+                });
+            }
+        }
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        handleConversationIntent(intent);
+        handleIntent(intent);
+    }
+
+    /** 启动前台 SSE 实时通道（仅登录后、仅前台）。 */
+    public void startRealtime() {
+        if (!AppState.hasBoot() || loggedOut) {
+            return;
+        }
+        Realtime.start(new Realtime.Listener() {
+            @Override
+            public void onEvent(String event, JSONObject data) {
+                AppState.applyRealtimeEvent(event, data);
+            }
+
+            @Override
+            public void onStatus(boolean connected) {
+                realtimeConnected = connected;
+                stateListener.run();
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ 生命周期
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        isForeground = true;
+        if (AppState.hasBoot()) {
+            PushManager.setForeground(this, true);
+            startRealtime();
+        }
+        Screen cur = current();
+        if (cur != null) {
+            cur.onResumeScreen();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        isForeground = false;
+        PushManager.setForeground(this, false);
+        Realtime.stop();
+        realtimeConnected = false;
+        Screen cur = current();
+        if (cur != null) {
+            cur.onHide();
+        }
+        super.onPause();
     }
 
     @Override
     protected void onDestroy() {
-        isForeground = false;
-        pageReady = false;
-        if (downloadReceiver != null) {
-            try {
-                unregisterReceiver(downloadReceiver);
-            } catch (Exception ignored) {
-            }
-            downloadReceiver = null;
+        AppState.removeListener(stateListener);
+        Realtime.stop();
+        if (instance == this) {
+            instance = null;
         }
-        if (downloadHelper != null) {
-            downloadHelper.shutdown();
-        }
-        if (shellRoot != null && webView != null) {
-            shellRoot.removeView(webView);
-        }
-        if (webView != null) {
-            webView.destroy();
-            webView = null;
+        for (Screen s : stack) {
+            s.onDestroy();
         }
         super.onDestroy();
     }
 
     @Override
-    protected void onSaveInstanceState(Bundle outState) {
-        super.onSaveInstanceState(outState);
-        if (webView != null && webView.getUrl() != null && webView.getUrl().startsWith("http")) {
-            outState.putString(STATE_KEY, webView.getUrl());
-        }
-    }
-
-    // ------------------------------------------------------------------ window / ui
-
-    private void setupWindow() {
-        Window window = getWindow();
-        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        int bg = getColor(R.color.bg);
-        if (Build.VERSION.SDK_INT >= 30) {
-            window.setDecorFitsSystemWindows(false);
-            window.setStatusBarColor(Color.TRANSPARENT);
-            window.setNavigationBarColor(bg);
-        } else {
-            window.setStatusBarColor(bg);
-            window.setNavigationBarColor(bg);
-        }
-    }
-
-    private void buildUi() {
-        root = new FrameLayout(this);
-        root.setBackgroundColor(getColor(R.color.bg));
-
-        shellRoot = new ShellRoot(this);
-        shellRoot.setOnTitleLongPressListener(this);
-        shellRoot.setTitleZoneHeightPx(dp(TITLE_ZONE_DP));
-        shellRoot.setBackgroundColor(getColor(R.color.bg));
-
-        webView = new WebView(this);
-        webView.setBackgroundColor(getColor(R.color.bg));
-        webView.setVerticalScrollBarEnabled(true);
-        webView.setHorizontalScrollBarEnabled(false);
-        webView.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-        shellRoot.addView(webView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        root.addView(shellRoot, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progress.setMax(100);
-        progress.setProgressTintList(ColorStateList.valueOf(getColor(R.color.brand)));
-        progress.setProgressBackgroundTintList(ColorStateList.valueOf(Color.TRANSPARENT));
-        progress.setVisibility(View.GONE);
-        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(3), Gravity.TOP);
-        root.addView(progress, plp);
-
-        handle = new ImageView(this);
-        handle.setImageResource(R.drawable.ic_gear);
-        handle.setColorFilter(Color.WHITE);
-        handle.setScaleType(ImageView.ScaleType.CENTER);
-        handle.setPadding(dp(10), dp(10), dp(10), dp(10));
-        handle.setBackgroundResource(R.drawable.bg_handle);
-        handle.setContentDescription("打开设置");
-        handle.setElevation(dp(6));
-        handle.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openSettings(false);
-            }
-        });
-        FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(
-                dp(44), dp(56), Gravity.TOP | Gravity.END);
-        hlp.topMargin = dp(HANDLE_TOP_DP);
-        root.addView(handle, hlp);
-
-        if (Build.VERSION.SDK_INT >= 30) {
-            root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
-                @Override
-                public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
-                    if (fullscreen) {
-                        v.setPadding(0, 0, 0, 0);
-                        return insets;
-                    }
-                    android.graphics.Insets i = insets.getInsets(
-                            WindowInsets.Type.systemBars()
-                                    | WindowInsets.Type.displayCutout()
-                                    | WindowInsets.Type.ime());
-                    v.setPadding(i.left, i.top, i.right, i.bottom);
-                    return insets;
-                }
-            });
-            root.requestApplyInsets();
-        }
-
-        setContentView(root);
-    }
-
-    private void registerDownloadReceiver() {
-        downloadReceiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                if (intent == null) {
-                    return;
-                }
-                long id = intent.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
-                if (id > 0 && downloadHelper != null) {
-                    downloadHelper.onDownloadComplete(id);
-                }
-            }
-        };
-        IntentFilter filter = new IntentFilter(android.app.DownloadManager.ACTION_DOWNLOAD_COMPLETE);
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(downloadReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(downloadReceiver, filter);
-        }
-    }
-
-    // ------------------------------------------------------------------ webview
-
-    private void setupWebView() {
-        WebSettings s = webView.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setDatabaseEnabled(true);
-        s.setJavaScriptCanOpenWindowsAutomatically(true);
-        s.setSupportMultipleWindows(false);
-        s.setAllowFileAccess(true);
-        s.setAllowContentAccess(true);
-        s.setLoadWithOverviewMode(true);
-        s.setUseWideViewPort(true);
-        s.setBuiltInZoomControls(false);
-        s.setDisplayZoomControls(false);
-        s.setSupportZoom(false);
-        s.setTextZoom(100);
-        s.setMediaPlaybackRequiresUserGesture(false);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-        s.setUserAgentString(s.getUserAgentString() + " MossDeskAndroid/" + VERSION_NAME);
-
-        CookieManager cookies = CookieManager.getInstance();
-        cookies.setAcceptCookie(true);
-        cookies.setAcceptThirdPartyCookies(webView, true);
-
-        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            WebView.setWebContentsDebuggingEnabled(true);
-        }
-
-        webView.addJavascriptInterface(new WebBridge(this), "MossNative");
-
-        webView.setWebViewClient(new WebViewClient() {
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return handleUrl(request.getUrl());
-            }
-
-            @Override
-            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
-                pageReady = false;
-                if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
-                    pageOrigin = originOf(url);
-                    pageError = false;
-                }
-                progress.setProgress(8);
-                progress.setVisibility(View.VISIBLE);
-            }
-
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                progress.setVisibility(View.GONE);
-                if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
-                    return;
-                }
-                if (pageError) {
-                    return;
-                }
-                view.evaluateJavascript(ShellScript.js(), null);
-                pageReady = true;
-                deliverPendingConversation();
-            }
-
-            @Override
-            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request != null && request.isForMainFrame()) {
-                    String desc = error == null ? "网络错误" : String.valueOf(error.getDescription());
-                    int code = error == null ? 0 : error.getErrorCode();
-                    showErrorPage("页面打不开", desc + "（错误码 " + code + "）");
-                }
-            }
-
-            @Override
-            public void onReceivedHttpError(WebView view, WebResourceRequest request,
-                                            WebResourceResponse errorResponse) {
-                if (request != null && request.isForMainFrame() && errorResponse != null
-                        && errorResponse.getStatusCode() >= 400) {
-                    showErrorPage("服务器返回错误",
-                            "HTTP " + errorResponse.getStatusCode() + " "
-                                    + String.valueOf(errorResponse.getReasonPhrase()));
-                }
-            }
-
-            @Override
-            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
-                if (detail != null && detail.didCrash()) {
-                    recreate();
-                    return true;
-                }
-                return false;
-            }
-        });
-
-        webView.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public void onProgressChanged(WebView view, int newProgress) {
-                if (newProgress >= 100) {
-                    progress.setVisibility(View.GONE);
-                } else {
-                    progress.setProgress(Math.max(8, newProgress));
-                    progress.setVisibility(View.VISIBLE);
-                }
-            }
-
-            @Override
-            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
-                                             FileChooserParams params) {
-                return startFileChooser(callback, params);
-            }
-
-            @Override
-            public void onPermissionRequest(final PermissionRequest request) {
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        handleWebPermission(request);
-                    }
-                });
-            }
-
-            @Override
-            public void onPermissionRequestCanceled(PermissionRequest request) {
-                if (pendingWebRtcRequest == request) {
-                    pendingWebRtcRequest = null;
-                }
-            }
-
-            @Override
-            public void onShowCustomView(View view, CustomViewCallback callback) {
-                if (fullscreenView != null) {
-                    callback.onCustomViewHidden();
-                    return;
-                }
-                fullscreen = true;
-                fullscreenView = view;
-                fullscreenCallback = callback;
-                view.setBackgroundColor(Color.BLACK);
-                root.addView(view, new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                shellRoot.setVisibility(View.GONE);
-                handle.setVisibility(View.GONE);
-                progress.setVisibility(View.GONE);
-                root.setPadding(0, 0, 0, 0);
-            }
-
-            @Override
-            public void onHideCustomView() {
-                exitFullscreen(true);
-            }
-        });
-
-        webView.setDownloadListener(new DownloadListener() {
-            @Override
-            public void onDownloadStart(String url, String userAgent, String contentDisposition,
-                                        String mimetype, long contentLength) {
-                if (url == null || url.isEmpty()) {
-                    return;
-                }
-                if (url.startsWith("blob:") || url.startsWith("data:")) {
-                    // 页面内 blob 下载（含 JS 导出 CSV）：交给注入脚本读取后走原生保存
-                    String js = "window.__mossDeskSaveBlobUrl && window.__mossDeskSaveBlobUrl("
-                            + JSONObject.quote(url) + ", null);";
-                    webView.evaluateJavascript(js, null);
-                    return;
-                }
-                if (downloadHelper == null) {
-                    return;
-                }
-                String name = DownloadHelper.filenameFromDisposition(contentDisposition);
-                downloadHelper.downloadUrl(url, name, mimetype);
-            }
-        });
-    }
-
-    private boolean handleUrl(Uri uri) {
-        if (uri == null) {
-            return false;
-        }
-        String scheme = uri.getScheme();
-        String url = uri.toString();
-        if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
-            String origin = originOf(url);
-            if (pageOrigin != null && pageOrigin.equals(origin)) {
-                return false;
-            }
-            openExternalUrl(url);
-            return true;
-        }
-        if ("about".equalsIgnoreCase(scheme) || "data".equalsIgnoreCase(scheme)
-                || "blob".equalsIgnoreCase(scheme)) {
-            return false;
-        }
-        // mailto: / tel: / 其他外部 scheme 交给系统
-        openExternalUrl(url);
-        return true;
-    }
-
-    // ------------------------------------------------------------------ navigation / error
-
-    private void loadPage(String url) {
-        if (url == null || url.trim().isEmpty()) {
-            url = ServerConfig.load(this);
-        }
-        currentUrl = url;
-        pageError = false;
-        pageOrigin = originOf(url);
-        if (webView != null) {
-            webView.loadUrl(url);
-        }
-    }
-
-    private void showErrorPage(String title, String detail) {
-        pageError = true;
-        pageReady = false;
-        pageOrigin = null;
-        progress.setVisibility(View.GONE);
-        String html = ErrorPage.html(title == null ? "页面打不开" : title,
-                detail == null ? "" : detail, currentUrl);
-        webView.loadDataWithBaseURL("about:blank", html, "text/html", "utf-8", null);
-    }
-
-    /** ErrorPage / 设置页「重试」调用。 */
-    public void retryPage() {
-        loadPage(currentUrl);
-    }
-
-    /** 当前配置的服务器地址。 */
-    public String getServerUrl() {
-        return currentUrl;
-    }
-
-    /** 供 DownloadHelper 取 WebView 的 UA（下载时带上，服务端可识别客户端）。 */
-    public String getWebUserAgent() {
-        if (webView == null) {
-            return "Mozilla/5.0 (Linux; Android " + Build.VERSION.RELEASE + ") MossDeskAndroid/" + VERSION_NAME;
-        }
-        String ua = webView.getSettings().getUserAgentString();
-        return ua == null ? "MossDeskAndroid/" + VERSION_NAME : ua;
-    }
-
-    /** 仅允许当前 WebView 顶层页面（同源）调用敏感桥接方法。 */
-    public boolean isTrustedCaller() {
-        if (webView == null || pageOrigin == null) {
-            return false;
-        }
-        String page = webView.getUrl();
-        if (page == null) {
-            return false;
-        }
-        return pageOrigin.equals(originOf(page));
-    }
-
-    // ------------------------------------------------------------------ push: conversation deep link
-
-    /** 通知点击（冷启动 / onNewIntent）：取出 conversation_id，页面就绪后交给 JS。 */
-    private void handleConversationIntent(Intent intent) {
-        if (intent == null) {
-            return;
-        }
-        String id;
-        try {
-            id = intent.getStringExtra(EXTRA_CONVERSATION_ID);
-        } catch (Exception e) {
-            id = null;
-        }
-        if (id == null || id.trim().isEmpty()) {
-            return;
-        }
-        try {
-            intent.removeExtra(EXTRA_CONVERSATION_ID);
-        } catch (Exception ignored) {
-        }
-        pendingConversationId = PushProtocol.sanitizeConversationId(id);
-        deliverPendingConversation();
-    }
-
-    /**
-     * 页面已加载（ShellScript 已注入）后把待打开的会话交给 Web：
-     * 有 window.mossOpenConversation(id) 就调用它，否则写 window.__mossPendingConversation = id。
-     */
-    private void deliverPendingConversation() {
-        if (pendingConversationId == null || pendingConversationId.isEmpty()) {
-            return;
-        }
-        if (webView == null || !pageReady || pageError) {
-            return;
-        }
-        String id = pendingConversationId;
-        pendingConversationId = null;
-        String js = "(function(id){try{if(typeof window.mossOpenConversation==='function')"
-                + "window.mossOpenConversation(id);"
-                + "else window.__mossPendingConversation=id;}catch(e){}})("
-                + JSONObject.quote(id) + ");";
-        try {
-            webView.evaluateJavascript(js, null);
-        } catch (Exception e) {
-            pendingConversationId = id;
-        }
-    }
-
-    // ------------------------------------------------------------------ push: JS bridge entry points
-
-    /** JS 桥 startPush(configJson)：校验并保存配置，启动推送前台服务，必要时请求通知权限。 */
-    public void startPushFromBridge(String configJson) {
-        if (!isTrustedCaller()) {
-            return;
-        }
-        if (!PushStore.applyConfig(this, configJson, pageOrigin)) {
-            return;
-        }
-        Notifications.ensureChannels(this);
-        if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Notifications.PERMISSION_POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED) {
-            // 先启动服务（无权限时服务不弹通知、不推进游标），同时请求授权；授权后重连补发
-            PushService.start(this);
-            requestNotificationPermission();
-            return;
-        }
-        PushService.start(this);
-    }
-
-    /** JS 桥 stopPush()：停止服务并清除推送配置（保留 deviceKey）。 */
-    public void stopPushFromBridge() {
-        if (!isTrustedCaller()) {
-            return;
-        }
-        PushStore.clearConfig(this);
-        PushService.stop(this);
-    }
-
-    /** JS 桥 pushNotify(title, body, conversationId)：页面内即时本地通知（Web 前台兜底）。 */
-    public void pushNotifyFromBridge(String title, String body, String conversationId) {
-        if (!isTrustedCaller()) {
-            return;
-        }
-        try {
-            Notifications.showPushMessage(this, title, body, conversationId);
-        } catch (Exception ignored) {
-        }
-    }
-
-    /** JS 桥 setPushUiState(active, viewingConversationId)：记录前台 Web 状态，供推送服务去重。 */
-    public void setPushUiStateFromBridge(boolean active, String viewingConversationId) {
-        if (!isTrustedCaller()) {
-            return;
-        }
-        PushStore.setUiState(this, active, viewingConversationId);
-    }
-
-    // ------------------------------------------------------------------ settings entry
-
-    /** 边缘齿轮 / 长按顶部 / JS 桥 / 菜单键调用。 */
-    public void openSettings() {
-        openSettings(false);
-    }
-
-    private void openSettings(boolean firstRun) {
-        if (settingsLaunched) {
-            return;
-        }
-        settingsLaunched = true;
-        firstRunLaunch = firstRun;
-        Intent intent = new Intent(this, SettingsActivity.class);
-        intent.putExtra(SettingsActivity.EXTRA_FIRST_RUN, firstRun);
-        try {
-            startActivityForResult(intent, REQ_SETTINGS);
-        } catch (Exception e) {
-            settingsLaunched = false;
-            toast("无法打开设置：" + e.getClass().getSimpleName());
-        }
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
     }
 
     @Override
-    public void onTitleLongPress() {
-        openSettings(false);
-    }
-
-    @Override
-    public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_MENU) {
-            openSettings(false);
-            return true;
+    public void onBackPressed() {
+        if (ImageViewer.dismissTop()) {
+            return;
         }
-        return super.onKeyDown(keyCode, event);
-    }
-
-    private void maybeShowSettingsHint() {
-        try {
-            android.content.SharedPreferences sp = getSharedPreferences(PREF_SHELL, MODE_PRIVATE);
-            if (sp.getBoolean(PREF_HINT_SHOWN, false)) {
-                return;
-            }
-            sp.edit().putBoolean(PREF_HINT_SHOWN, true).apply();
-            if (!ServerConfig.isFirstRun(this)) {
-                root.postDelayed(new Runnable() {
-                    @Override
-                    public void run() {
-                        toast("右侧齿轮或长按顶部左侧可打开设置");
-                    }
-                }, 1600L);
-            }
-        } catch (Exception ignored) {
+        if (Sheet.hasOpen()) {
+            Sheet.dismissTop();
+            return;
         }
-    }
-
-    // ------------------------------------------------------------------ notifications
-
-    /** JS 桥请求原生通知权限（API 33+ 弹系统授权框；低版本直接可用）。 */
-    public void requestNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= 33) {
-            if (checkSelfPermission(Notifications.PERMISSION_POST_NOTIFICATIONS)
-                    == PackageManager.PERMISSION_GRANTED) {
-                return;
-            }
-            Notifications.markAsked(this);
-            requestPermissions(new String[]{Notifications.PERMISSION_POST_NOTIFICATIONS}, REQ_PERM_NOTIF);
+        Ui.hideKeyboard(this);
+        Screen cur = current();
+        if (cur != null && cur.onBack()) {
+            return;
+        }
+        if (stack.size() > 1) {
+            pop();
+            return;
+        }
+        if (isHomeTop()) {
+            moveTaskToBack(true);
         } else {
-            Notifications.markAsked(this);
-        }
-    }
-
-    /** 页面内 new Notification(...) 垫片落到系统通知栏；返回是否成功发出。 */
-    public boolean postPageNotification(String title, String body, String tag) {
-        String t = title == null ? "" : title.trim();
-        if (t.isEmpty()) {
-            t = "Moss Desk 客服";
-        }
-        String b = body == null ? "" : body;
-        if (!Notifications.canPost(this)) {
-            return false;
-        }
-        int id = 5000 + (tag == null || tag.isEmpty() ? 0 : Math.abs(tag.hashCode()) % 800);
-        try {
-            Notifications.showMessage(this, id, t, b, Notifications.appIntent(this, id));
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    // ------------------------------------------------------------------ file chooser / camera
-
-    private boolean startFileChooser(final ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
-        if (filePathCallback != null) {
-            filePathCallback.onReceiveValue(null);
-        }
-        filePathCallback = callback;
-        cameraUri = null;
-        cameraName = null;
-
-        String[] accept = params == null ? null : params.getAcceptTypes();
-        boolean multiple = params != null && params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE;
-        String mime = resolveMime(accept, params);
-        boolean wantsImage = "*/*".equals(mime) || mime.startsWith("image/");
-
-        // 声明了 CAMERA 权限：使用系统相机前先确保运行时权限（WebRTC 同样需要）
-        if (wantsImage && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            pendingChooserParams = new ChooserArgs(mime, multiple, true);
-            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_PERM_CHOOSER);
-            return true;
-        }
-        launchChooser(new ChooserArgs(mime, multiple, wantsImage));
-        return true;
-    }
-
-    private static final class ChooserArgs {
-        final String mime;
-        final boolean multiple;
-        final boolean withCamera;
-
-        ChooserArgs(String mime, boolean multiple, boolean withCamera) {
-            this.mime = mime;
-            this.multiple = multiple;
-            this.withCamera = withCamera;
-        }
-    }
-
-    private ChooserArgs pendingChooserParams;
-
-    private void launchChooser(ChooserArgs args) {
-        if (filePathCallback == null || args == null) {
-            return;
-        }
-        try {
-            Intent content = new Intent(Intent.ACTION_GET_CONTENT);
-            content.addCategory(Intent.CATEGORY_OPENABLE);
-            content.setType(args.mime);
-            if (args.multiple) {
-                content.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-            }
-            Intent chooser = Intent.createChooser(content, "选择文件");
-            if (args.withCamera && args.mime.startsWith("image/") || args.withCamera && "*/*".equals(args.mime)) {
-                File dir = LocalFileProvider.incomingDir(this);
-                if (!dir.exists()) {
-                    dir.mkdirs();
-                }
-                String name = "capture_" + System.currentTimeMillis() + ".jpg";
-                Uri photoUri = LocalFileProvider.uriForIncoming(name);
-                cameraName = name;
-                cameraUri = photoUri;
-
-                Intent capture = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
-                capture.putExtra(MediaStore.EXTRA_OUTPUT, photoUri);
-                capture.setClipData(ClipData.newRawUri("capture", photoUri));
-                capture.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                        | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{capture});
-            }
-            startActivityForResult(chooser, REQ_FILE_CHOOSER);
-        } catch (ActivityNotFoundException e) {
-            resolveFileChooser(null);
-            toast("没有可用的文件选择器");
-        } catch (Exception e) {
-            resolveFileChooser(null);
-            toast("无法打开文件选择器：" + e.getClass().getSimpleName());
-        }
-    }
-
-    private static String resolveMime(String[] acceptTypes, WebChromeClient.FileChooserParams params) {
-        List<String> types = new ArrayList<>();
-        if (acceptTypes != null) {
-            for (String a : acceptTypes) {
-                if (a == null) {
-                    continue;
-                }
-                for (String part : a.trim().toLowerCase().split(",")) {
-                    String p = part.trim();
-                    if (!p.isEmpty()) {
-                        types.add(p);
-                    }
-                }
-            }
-        }
-        if (types.isEmpty()) {
-            return "*/*";
-        }
-        if (types.size() == 1 && types.get(0).contains("/") && !types.get(0).startsWith("*/*")) {
-            return types.get(0);
-        }
-        boolean image = false, video = false, audio = false, any = false;
-        for (String t : types) {
-            if (t.startsWith("image/") || t.matches("\\.(jpe?g|png|gif|webp|bmp|heic|heif)$")) {
-                image = true;
-            } else if (t.startsWith("video/") || t.matches("\\.(mp4|mov|mkv|webm|3gp|m4v)$")) {
-                video = true;
-            } else if (t.startsWith("audio/") || t.matches("\\.(mp3|wav|m4a|aac|ogg|amr)$")) {
-                audio = true;
-            } else {
-                any = true;
-            }
-        }
-        if (!any) {
-            if (image && !video && !audio) {
-                return "image/*";
-            }
-            if (video && !image && !audio) {
-                return "video/*";
-            }
-            if (audio && !image && !video) {
-                return "audio/*";
-            }
-            if (types.size() == 1 && types.get(0).matches("\\.(pdf|docx?|xlsx?|pptx?|txt|csv|zip)$")) {
-                return "*/*";
-            }
-        }
-        return "*/*";
-    }
-
-    private void resolveFileChooser(Uri[] results) {
-        ValueCallback<Uri[]> cb = filePathCallback;
-        filePathCallback = null;
-        if (cb != null) {
-            cb.onReceiveValue(results);
-        }
-    }
-
-    private boolean cameraCaptureHasFile() {
-        if (cameraName == null) {
-            return false;
-        }
-        File f = new File(LocalFileProvider.incomingDir(this), cameraName);
-        return f.exists() && f.length() > 0;
-    }
-
-    // ------------------------------------------------------------------ runtime permissions
-
-    private void handleWebPermission(PermissionRequest request) {
-        if (request == null) {
-            return;
-        }
-        String[] resources = request.getResources();
-        boolean wantVideo = false, wantAudio = false;
-        if (resources != null) {
-            for (String r : resources) {
-                if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) {
-                    wantVideo = true;
-                } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) {
-                    wantAudio = true;
-                }
-            }
-        }
-        List<String> need = new ArrayList<>();
-        if (wantVideo && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            need.add(Manifest.permission.CAMERA);
-        }
-        if (wantAudio && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            need.add(Manifest.permission.RECORD_AUDIO);
-        }
-        if (!need.isEmpty()) {
-            pendingWebRtcRequest = request;
-            pendingWebRtcVideo = wantVideo;
-            pendingWebRtcAudio = wantAudio;
-            requestPermissions(need.toArray(new String[0]), REQ_PERM_WEBRTC);
-            return;
-        }
-        grantWebPermission(request, wantVideo, wantAudio);
-    }
-
-    private void grantWebPermission(PermissionRequest request, boolean wantVideo, boolean wantAudio) {
-        if (request == null) {
-            return;
-        }
-        try {
-            List<String> grants = new ArrayList<>();
-            if (wantVideo && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                grants.add(PermissionRequest.RESOURCE_VIDEO_CAPTURE);
-            }
-            if (wantAudio && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                grants.add(PermissionRequest.RESOURCE_AUDIO_CAPTURE);
-            }
-            if (grants.isEmpty()) {
-                request.deny();
-            } else {
-                request.grant(grants.toArray(new String[0]));
-            }
-        } catch (Exception ignored) {
+            super.onBackPressed();
         }
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        boolean granted = grantResults != null && grantResults.length > 0
-                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-        switch (requestCode) {
-            case REQ_PERM_CHOOSER: {
-                ChooserArgs args = pendingChooserParams;
-                pendingChooserParams = null;
-                if (args == null) {
-                    args = new ChooserArgs("*/*", false, false);
-                }
-                // 即使拒绝相机权限也继续提供「文件/相册」选择，只是不附加拍照入口
-                launchChooser(new ChooserArgs(args.mime, args.multiple, args.withCamera && granted));
-                break;
+        for (int i = stack.size() - 1; i >= 0; i--) {
+            stack.get(i).onPermissionResult(requestCode, permissions, grantResults);
+        }
+        if (requestCode == REQ_NOTIF) {
+            PushManager.sync(this);
+            Screen cur = current();
+            if (cur != null) {
+                cur.onStateChanged();
             }
-            case REQ_PERM_WEBRTC: {
-                PermissionRequest req = pendingWebRtcRequest;
-                boolean video = pendingWebRtcVideo;
-                boolean audio = pendingWebRtcAudio;
-                pendingWebRtcRequest = null;
-                if (req != null) {
-                    grantWebPermission(req, video, audio);
-                }
-                break;
-            }
-            case REQ_PERM_NOTIF:
-                Notifications.markAsked(this);
-                if (granted && PushStore.hasConfig(this)) {
-                    // 权限刚授予：让推送服务立即重连，服务端按 since 回放期间未弹出的消息
-                    PushService.reconnect(this);
-                }
-                break;
-            default:
-                break;
         }
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_SETTINGS) {
-            settingsLaunched = false;
-            boolean wasFirstRun = firstRunLaunch;
-            firstRunLaunch = false;
-            String url = (resultCode == RESULT_OK && data != null)
-                    ? data.getStringExtra(SettingsActivity.EXTRA_URL) : null;
-            if (url != null) {
-                if (!url.equals(currentUrl) || pageError) {
-                    loadPage(url);
-                }
-            } else if (wasFirstRun && ServerConfig.isFirstRun(this)) {
-                // 首次启动直接返回：仍以当前（默认）地址加载，下次启动会再提示
-                if (pageError) {
-                    loadPage(currentUrl);
-                }
-            }
+        if (stack.isEmpty()) {
             return;
         }
-        if (requestCode == REQ_FILE_CHOOSER) {
-            if (filePathCallback == null) {
-                return;
-            }
-            Uri[] results = null;
-            if (resultCode == RESULT_OK) {
-                if (data == null
-                        || (data.getData() == null && data.getClipData() == null)) {
-                    if (cameraCaptureHasFile() && cameraUri != null) {
-                        results = new Uri[]{cameraUri};
-                    }
-                } else if (data.getClipData() != null) {
-                    ClipData clip = data.getClipData();
-                    List<Uri> list = new ArrayList<>();
-                    for (int i = 0; i < clip.getItemCount(); i++) {
-                        Uri u = clip.getItemAt(i).getUri();
-                        if (u != null) {
-                            list.add(u);
-                        }
-                    }
-                    if (!list.isEmpty()) {
-                        results = list.toArray(new Uri[0]);
-                    }
-                } else if (data.getData() != null) {
-                    results = new Uri[]{data.getData()};
-                }
-            }
-            cameraUri = null;
-            cameraName = null;
-            resolveFileChooser(results);
-            return;
+        current().onActivityResult(requestCode, resultCode, data);
+    }
+
+    /** 进入工作台后请求通知权限（Android 13+，仅首次）。 */
+    public void maybeAskNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 && !Notifications.canPost(this) && "default".equals(Notifications.permissionState(this))) {
+            Notifications.markAsked(this);
+            requestPermissions(new String[]{Notifications.PERMISSION_POST_NOTIFICATIONS}, REQ_NOTIF);
         }
     }
 
-    // ------------------------------------------------------------------ downloads / install
-
-    /**
-     * 调起系统安装器安装 APK；返回 false 表示未成功调起（例如尚未授权「安装未知应用」）。
-     * DownloadHelper 成功后会把结果汇报给页面（Toast / 通知）。
-     */
-    public boolean installApk(final Uri uri) {
-        if (uri == null) {
-            return false;
-        }
-        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
-            toast("请在系统设置中允许「Moss Desk 客服」安装应用，然后重试");
-            try {
-                Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:" + getPackageName()));
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(i);
-            } catch (Exception e) {
-                toast("无法打开安装权限设置");
-            }
-            return false;
-        }
-        try {
-            Intent i = new Intent(Intent.ACTION_VIEW);
-            i.setDataAndType(uri, DownloadHelper.APK_MIME);
-            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
+    public boolean ensureCameraPermission() {
+        if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
             return true;
-        } catch (Exception e) {
-            toast("无法调起系统安装器，请到「下载」中手动安装");
-            return false;
         }
+        requestPermissions(new String[]{android.Manifest.permission.CAMERA}, REQ_CAMERA);
+        return false;
     }
 
-    // ------------------------------------------------------------------ misc helpers
+    /** 最近一次拍照的输出文件（launchCamera 设置，onActivityResult 读取）。 */
+    public java.io.File lastCameraFile;
 
-    public void toast(final String message) {
-        if (message == null || message.isEmpty()) {
-            return;
-        }
-        runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
-                } catch (Exception ignored) {
-                }
-            }
-        });
-    }
-
-    public void openExternalUrl(String url) {
-        if (url == null || url.trim().isEmpty()) {
-            return;
-        }
+    /** 启动系统相机拍照到 incoming 目录，返回输出 Uri；不可用时返回 null。 */
+    public android.net.Uri launchCamera(int requestCode) {
         try {
-            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(intent);
-        } catch (Exception e) {
-            toast("无法打开链接");
-        }
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (fullscreenView != null) {
-            exitFullscreen(true);
-            return;
-        }
-        if (!pageError && webView != null && webView.canGoBack()) {
-            webView.goBack();
-            return;
-        }
-        long now = SystemClock.uptimeMillis();
-        if (now - lastBackPress < 2000L) {
-            super.onBackPressed();
-        } else {
-            lastBackPress = now;
-            toast("再按一次返回键退出");
-        }
-    }
-
-    private void exitFullscreen(boolean notifyWebView) {
-        if (fullscreenView == null) {
-            return;
-        }
-        View v = fullscreenView;
-        WebChromeClient.CustomViewCallback cb = fullscreenCallback;
-        fullscreenView = null;
-        fullscreenCallback = null;
-        fullscreen = false;
-        try {
-            root.removeView(v);
-        } catch (Exception ignored) {
-        }
-        shellRoot.setVisibility(View.VISIBLE);
-        handle.setVisibility(View.VISIBLE);
-        if (Build.VERSION.SDK_INT >= 30) {
-            root.requestApplyInsets();
-        }
-        if (notifyWebView && cb != null) {
-            try {
-                cb.onCustomViewHidden();
-            } catch (Exception ignored) {
-            }
-        }
-    }
-
-    private static String originOf(String url) {
-        if (url == null) {
-            return null;
-        }
-        try {
-            Uri u = Uri.parse(url);
-            String scheme = u.getScheme();
-            String host = u.getHost();
-            if (scheme == null || host == null) {
+            String name = "shot_" + System.currentTimeMillis() + ".jpg";
+            android.net.Uri uri = LocalFileProvider.uriForIncoming(name);
+            java.io.File f = new java.io.File(LocalFileProvider.incomingDir(this), name);
+            lastCameraFile = f;
+            Intent i = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+            i.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri);
+            i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if (i.resolveActivity(getPackageManager()) == null) {
+                Ui.toast(this, "没有可用的相机应用", true);
+                f.delete();
                 return null;
             }
-            int port = u.getPort();
-            if (port == -1) {
-                port = "https".equalsIgnoreCase(scheme) ? 443 : ("http".equalsIgnoreCase(scheme) ? 80 : -1);
-            }
-            return scheme.toLowerCase() + "://" + host.toLowerCase() + ":" + port;
+            startActivityForResult(i, requestCode);
+            return uri;
         } catch (Exception e) {
+            Ui.toast(this, "无法启动相机：" + e.getClass().getSimpleName(), true);
             return null;
         }
     }
 
-    private int dp(long value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+    public static Context appContext() {
+        return instance == null ? null : instance.getApplicationContext();
+    }
+
+    /** 展示一个轻量的启动加载占位（Boot 失败重试用）。 */
+    static View simpleMessage(Context c, String title, String desc, String actionLabel, View.OnClickListener action) {
+        LinearLayout box = Ui.column(c);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(Ui.dp(c, 24), Ui.dp(c, 24), Ui.dp(c, 24), Ui.dp(c, 24));
+        View icon = Ui.icon(c, R.drawable.ic_server, Ui.INK3, 40);
+        box.addView(icon, new LinearLayout.LayoutParams(Ui.dp(c, 40), Ui.dp(c, 40)));
+        TextView t = Ui.title(c, title);
+        t.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = Ui.dp(c, 16);
+        box.addView(t, tlp);
+        TextView d = Ui.body(c, desc);
+        d.setGravity(Gravity.CENTER);
+        d.setTextColor(Ui.INK3);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlp.topMargin = Ui.dp(c, 8);
+        box.addView(d, dlp);
+        if (actionLabel != null && action != null) {
+            TextView b = Ui.button(c, actionLabel, Ui.BTN_PRIMARY, 46);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(c, 46));
+            blp.topMargin = Ui.dp(c, 22);
+            box.addView(b, blp);
+            b.setOnClickListener(action);
+        }
+        return box;
+    }
+
+    /** 启动加载页。 */
+    private static final class BootScreen extends Screen {
+        private LinearLayout errorBox;
+        private LinearLayout loadBox;
+
+        BootScreen(MainActivity m) {
+            super(m);
+        }
+
+        @Override
+        protected View build() {
+            FrameLayout root = new FrameLayout(c);
+            root.setBackgroundColor(Ui.PAPER);
+
+            loadBox = new LinearLayout(c);
+            loadBox.setOrientation(LinearLayout.VERTICAL);
+            loadBox.setGravity(Gravity.CENTER);
+            loadBox.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            loadBox.setPadding(Ui.dp(c, 32), 0, Ui.dp(c, 32), Ui.dp(c, 48));
+
+            LinearLayout brand = new LinearLayout(c);
+            brand.setOrientation(LinearLayout.HORIZONTAL);
+            brand.setGravity(Gravity.CENTER);
+            TextView w1 = Ui.text(c, "moss", 40, Ui.INK, Ui.SERIF_BOLD);
+            w1.setLetterSpacing(-0.02f);
+            TextView dot = Ui.text(c, ".", 40, Ui.CORAL, Ui.SERIF_BOLD);
+            TextView desk = Ui.text(c, "DESK", 12, Ui.INK3, Ui.MONO_BOLD);
+            desk.setLetterSpacing(0.32f);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.leftMargin = Ui.dp(c, 8);
+            dlp.topMargin = Ui.dp(c, 14);
+            brand.addView(w1);
+            brand.addView(dot);
+            brand.addView(desk, dlp);
+            loadBox.addView(brand);
+
+            ProgressBar pb = new ProgressBar(c);
+            pb.setIndeterminate(true);
+            pb.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Ui.FOREST));
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(Ui.dp(c, 28), Ui.dp(c, 28));
+            plp.topMargin = Ui.dp(c, 30);
+            loadBox.addView(pb, plp);
+
+            TextView tip = Ui.body(c, "正在进入工作台…");
+            tip.setTextColor(Ui.INK3);
+            tip.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.topMargin = Ui.dp(c, 14);
+            loadBox.addView(tip, tlp);
+
+            root.addView(loadBox);
+
+            errorBox = new LinearLayout(c);
+            errorBox.setOrientation(LinearLayout.VERTICAL);
+            errorBox.setGravity(Gravity.CENTER);
+            errorBox.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            errorBox.setPadding(Ui.dp(c, 28), Ui.dp(c, 24), Ui.dp(c, 28), Ui.dp(c, 48));
+            errorBox.setVisibility(View.GONE);
+            root.addView(errorBox);
+            return root;
+        }
+
+        void showError(String message) {
+            loadBox.setVisibility(View.GONE);
+            errorBox.setVisibility(View.VISIBLE);
+            errorBox.removeAllViews();
+            errorBox.addView(Ui.icon(c, R.drawable.ic_warning, Ui.CORAL, 40), new LinearLayout.LayoutParams(Ui.dp(c, 40), Ui.dp(c, 40)));
+            TextView t = Ui.title(c, "无法连接到工作区");
+            t.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.topMargin = Ui.dp(c, 14);
+            errorBox.addView(t, tlp);
+            TextView d = Ui.body(c, message + "\n服务器：" + Api.serverLabel());
+            d.setTextColor(Ui.INK3);
+            d.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.topMargin = Ui.dp(c, 8);
+            errorBox.addView(d, dlp);
+            TextView retry = Ui.button(c, "重试", Ui.BTN_PRIMARY, 48);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(c, 48));
+            rlp.topMargin = Ui.dp(c, 24);
+            errorBox.addView(retry, rlp);
+            retry.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    m.boot();
+                }
+            });
+            TextView server = Ui.button(c, "修改服务器地址", Ui.BTN_OUTLINE, 46);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(c, 46));
+            slp.topMargin = Ui.dp(c, 10);
+            errorBox.addView(server, slp);
+            server.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    Api.clearSession();
+                    m.showLogin(null, Api.server(), true);
+                }
+            });
+            TextView logout = Ui.button(c, "退出登录", Ui.BTN_GHOST, 44);
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(c, 44));
+            llp.topMargin = Ui.dp(c, 4);
+            errorBox.addView(logout, llp);
+            logout.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    Api.clearSession();
+                    m.showLogin(null);
+                }
+            });
+        }
     }
 }

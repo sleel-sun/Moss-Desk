@@ -107,7 +107,15 @@ CREATE TABLE IF NOT EXISTS orders (
   kind TEXT DEFAULT 'store', plan TEXT, items TEXT DEFAULT '[]', amount_cents INTEGER DEFAULT 0,
   currency TEXT DEFAULT 'cny', status TEXT DEFAULT 'pending', provider TEXT DEFAULT 'sandbox',
   customer TEXT DEFAULT '{}', note TEXT DEFAULT '', stripe_session_id TEXT, checkout_url TEXT,
+  conversation_id TEXT, contact_id TEXT, ypay_trade_no TEXT, ypay_pid TEXT, paid_via TEXT,
   created_at TEXT, paid_at TEXT, updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS products (
+  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, site_id TEXT DEFAULT NULL,
+  name TEXT NOT NULL, description TEXT DEFAULT '',
+  price_cents INTEGER NOT NULL DEFAULT 0, currency TEXT DEFAULT 'cny',
+  image_url TEXT DEFAULT '', active INTEGER DEFAULT 1, sort INTEGER DEFAULT 0,
+  created_at TEXT, updated_at TEXT
 );
 CREATE TABLE IF NOT EXISTS email_outbox (
   id TEXT PRIMARY KEY, tenant_id TEXT, to_email TEXT, subject TEXT, html TEXT, text TEXT,
@@ -157,6 +165,7 @@ CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(tenant_id, conversation
 CREATE INDEX IF NOT EXISTS idx_conversations_last ON conversations(tenant_id, last_message_at);
 CREATE INDEX IF NOT EXISTS idx_contacts_tenant ON contacts(tenant_id, last_seen_at);
 CREATE INDEX IF NOT EXISTS idx_orders_tenant ON orders(tenant_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_products_tenant ON products(tenant_id, sort, created_at);
 CREATE INDEX IF NOT EXISTS idx_outbox_tenant ON email_outbox(tenant_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_push_events_tenant_seq ON push_events(tenant_id, seq);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_websites_key ON websites(key);
@@ -165,7 +174,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_websites_key ON websites(key);
 const ALL_TABLES = [
   'meta', 'tenants', 'users', 'tenant_members', 'sessions', 'auth_tokens',
   'websites', 'contacts', 'conversations', 'messages', 'attachments', 'articles', 'automations',
-  'canned', 'stats', 'settings', 'orders', 'email_outbox', 'ai_events',
+  'canned', 'stats', 'settings', 'products', 'orders', 'email_outbox', 'ai_events',
   'push_devices', 'push_events',
 ];
 
@@ -202,9 +211,36 @@ export function openDb(dbPath) {
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT DEFAULT NULL`);
     }
   }
+  // Chat product orders: link an order to the conversation it was sent from and
+  // keep the Ypay identifiers needed to reconcile notifications.
+  const orderInfo = db.prepare('PRAGMA table_info(orders)').all();
+  for (const [column, type] of [
+    ['conversation_id', 'TEXT'], ['contact_id', 'TEXT'], ['ypay_trade_no', 'TEXT'],
+    ['ypay_pid', 'TEXT'], ['paid_via', 'TEXT'],
+  ]) {
+    if (orderInfo.length && !orderInfo.some((c) => c.name === column)) {
+      db.exec(`ALTER TABLE orders ADD COLUMN ${column} ${type} DEFAULT NULL`);
+    }
+  }
+  // Product catalog is bound to a website: attach the catalog to each tenant's default
+  // website (and adopt legacy unassigned products), so different websites can keep
+  // their own products and prices.
+  const productInfo = db.prepare('PRAGMA table_info(products)').all();
+  if (productInfo.length && !productInfo.some((c) => c.name === 'site_id')) {
+    db.exec('ALTER TABLE products ADD COLUMN site_id TEXT DEFAULT NULL');
+  }
+  const unassigned = db.prepare("SELECT id, tenant_id FROM products WHERE site_id IS NULL OR site_id=''").all();
+  for (const row of unassigned) {
+    const tenant = getTenantById(db, row.tenant_id);
+    if (!tenant) continue;
+    const site = listWebsites(db, row.tenant_id)[0] || ensureDefaultWebsite(db, tenant);
+    if (site) db.prepare('UPDATE products SET site_id=? WHERE id=? AND tenant_id=?').run(site.id, row.id, row.tenant_id);
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_orders_conversation ON orders(tenant_id, conversation_id, created_at)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_conversations_site ON conversations(tenant_id, site_id)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_contacts_site ON contacts(tenant_id, site_id)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_websites_tenant ON websites(tenant_id, created_at)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_products_site ON products(tenant_id, site_id)');
   return db;
 }
 
@@ -273,7 +309,12 @@ function defaultAiSettings() {
 }
 
 function defaultBillingSettings() {
-  return { enabled: true, secretKeyEnc: '', webhookSecretEnc: '', currency: 'cny' };
+  return {
+    enabled: true, provider: 'ypay', currency: 'cny',
+    secretKeyEnc: '', webhookSecretEnc: '',
+    ypayPid: '', ypayGateway: 'https://ypay.rust.eu.org', ypayMerchantName: '',
+    ypayPrivateKeyEnc: '', ypayPlatformPublicKey: '',
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -406,7 +447,7 @@ export function resetTenantContent(db, tenantId) {
     db.exec('BEGIN');
     try {
       // push_devices is kept on purpose: device tokens survive a content reset.
-      for (const table of ['websites', 'contacts', 'conversations', 'messages', 'attachments', 'articles', 'automations', 'canned', 'stats', 'settings', 'orders', 'email_outbox', 'tenant_members', 'ai_events', 'push_events']) {
+      for (const table of ['websites', 'contacts', 'conversations', 'messages', 'attachments', 'articles', 'automations', 'canned', 'stats', 'settings', 'products', 'orders', 'email_outbox', 'tenant_members', 'ai_events', 'push_events']) {
         db.prepare(`DELETE FROM ${table} WHERE tenant_id=?`).run(tenantId);
       }
       // Keep the demo login account bound to a fresh tm_lin membership row.
@@ -421,7 +462,7 @@ export function resetTenantContent(db, tenantId) {
   db.exec('BEGIN');
   try {
     // push_devices is kept on purpose: device tokens survive a content reset.
-    for (const table of ['websites', 'contacts', 'conversations', 'messages', 'attachments', 'articles', 'automations', 'canned', 'stats', 'settings', 'orders', 'email_outbox', 'ai_events', 'push_events']) {
+    for (const table of ['websites', 'contacts', 'conversations', 'messages', 'attachments', 'articles', 'automations', 'canned', 'stats', 'settings', 'products', 'orders', 'email_outbox', 'ai_events', 'push_events']) {
       db.prepare(`DELETE FROM ${table} WHERE tenant_id=?`).run(tenantId);
     }
     const tenant = db.prepare('SELECT * FROM tenants WHERE id=?').get(tenantId);

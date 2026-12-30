@@ -1,5 +1,5 @@
 #!/bin/bash
-# Moss Desk 客服 · Android 壳构建脚本
+# Moss Desk 客服 · Android 原生客户端构建脚本
 # 原始工具链（不联网、不依赖 Gradle）：aapt2 → javac → d8 → aapt add → zipalign → apksigner
 # 产物：build/moos-desk-android.apk，并发布到 ../../public/downloads/moos-desk-android.apk
 #        （可用 NO_PUBLISH=1 关闭发布；用 SITE_URL=... 覆盖默认服务器地址）
@@ -137,6 +137,17 @@ fi
 echo "[7/7] 校验"
 "$BT/apksigner" verify --verbose --print-certs "$APK" | grep -E "Verifies|Verified using|Signer #1 certificate DN" | sed 's/^/  /'
 "$BT/aapt2" dump badging "$APK" | grep -E "^(package|sdkVersion|targetSdkVersion|application-label:|launchable-activity)" | sed 's/^/  /'
+
+# 硬性断言：APK 中不得出现任何 WebView / WebKit 引用（本应用为纯原生实现）
+if "$BT/dexdump" -f "$OUT/classes.dex" 2>/dev/null | grep -qiE "android/webkit|WebView|WebBridge|addJavascriptInterface"; then
+  echo "断言失败：classes.dex 中发现 WebView/WebKit 引用" >&2
+  exit 1
+fi
+if unzip -l "$APK" | grep -q "classes2.dex"; then
+  echo "断言失败：出现多个 dex，请检查是否引入额外依赖" >&2
+  exit 1
+fi
+echo "  no-webview: OK（classes.dex 无 android.webkit / WebView / JS 桥引用）"
 
 rm -f "$OUT/unsigned.apk" "$OUT/aligned.apk"
 
